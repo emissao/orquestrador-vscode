@@ -1,0 +1,234 @@
+{
+  "name": "orquestrador-copilot",
+  "displayName": "Orquestrador",
+  "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
+  "version": "2.0.0",
+  "publisher": "emerson-ferreira",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Other"
+  ],
+  "keywords": [
+    "copilot studio",
+    "direct line",
+    "openai",
+    "ollama",
+    "chat",
+    "agentes",
+    "orquestrador"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "orquestrador",
+          "title": "Orquestrador",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "orquestrador": [
+        {
+          "type": "webview",
+          "id": "orquestrador.chat",
+          "name": "Chat",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "orquestrador.open",
+        "title": "Abrir chat",
+        "category": "Orquestrador",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "orquestrador.newChat",
+        "title": "Nova conversa",
+        "category": "Orquestrador",
+        "icon": "$(add)"
+      },
+      {
+        "command": "orquestrador.manageAgents",
+        "title": "Configurar agentes e fluxos",
+        "category": "Orquestrador",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "orquestrador.manageFlows",
+        "title": "Montar fluxos de agentes",
+        "category": "Orquestrador",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "orquestrador.openConfigInBrowser",
+        "title": "Abrir configuração no navegador (localhost)",
+        "category": "Orquestrador",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "orquestrador.stopConfigServer",
+        "title": "Encerrar configuração no navegador",
+        "category": "Orquestrador"
+      },
+      {
+        "command": "orquestrador.openInEditor",
+        "title": "Abrir chat em uma aba do editor",
+        "category": "Orquestrador",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "orquestrador.setSecret",
+        "title": "Definir segredo/chave de um agente",
+        "category": "Orquestrador",
+        "icon": "$(key)"
+      },
+      {
+        "command": "orquestrador.clearSecret",
+        "title": "Apagar segredo/chave de um agente",
+        "category": "Orquestrador"
+      },
+      {
+        "command": "orquestrador.attachEditor",
+        "title": "Anexar arquivo/seleção do editor ao chat",
+        "category": "Orquestrador",
+        "icon": "$(file-symlink-file)"
+      },
+      {
+        "command": "orquestrador.showLog",
+        "title": "Mostrar log",
+        "category": "Orquestrador"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "orquestrador.newChat",
+          "when": "view == orquestrador.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "orquestrador.manageAgents",
+          "when": "view == orquestrador.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "orquestrador.openInEditor",
+          "when": "view == orquestrador.chat",
+          "group": "navigation@3"
+        },
+        {
+          "command": "orquestrador.openConfigInBrowser",
+          "when": "view == orquestrador.chat",
+          "group": "1_config@0"
+        },
+        {
+          "command": "orquestrador.setSecret",
+          "when": "view == orquestrador.chat",
+          "group": "1_config@1"
+        },
+        {
+          "command": "orquestrador.clearSecret",
+          "when": "view == orquestrador.chat",
+          "group": "1_config@2"
+        },
+        {
+          "command": "orquestrador.showLog",
+          "when": "view == orquestrador.chat",
+          "group": "1_config@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "orquestrador.attachEditor",
+          "group": "z_orquestrador@1"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "orquestrador.open",
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o"
+      }
+    ],
+    "configuration": {
+      "title": "Orquestrador",
+      "properties": {
+        "orquestrador.endpoint": {
+          "type": "string",
+          "default": "https://directline.botframework.com/v3/directline",
+          "description": "URL base padrão da Direct Line para novos agentes do Copilot Studio."
+        },
+        "orquestrador.userId": {
+          "type": "string",
+          "default": "vscode-user",
+          "description": "from.id padrão das mensagens Direct Line (cada agente pode sobrescrever)."
+        },
+        "orquestrador.timeoutSeconds": {
+          "type": "number",
+          "default": 180,
+          "minimum": 10,
+          "description": "Tempo máximo (segundos) esperando a resposta do agente."
+        },
+        "orquestrador.idleSeconds": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0.2,
+          "description": "Silêncio (segundos) após a primeira mensagem do agente para considerar a resposta terminada."
+        },
+        "orquestrador.discardGreeting": {
+          "type": "boolean",
+          "default": true,
+          "description": "Padrão para descartar a saudação inicial dos agentes do Copilot Studio."
+        },
+        "orquestrador.chainPrompt": {
+          "type": "string",
+          "editPresentation": "multilineText",
+          "default": "Pergunta original do usuário:\n{pergunta}\n\nResposta do agente {agente}:\n{resposta}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.",
+          "description": "Modo \"Em sequência\": texto enviado ao próximo agente. Use {pergunta}, {agente} e {resposta}."
+        },
+        "orquestrador.typingAnimation": {
+          "type": "boolean",
+          "default": true,
+          "description": "Digitação assistida: mostrar o efeito de digitação no editor (desligado = insere de uma vez)."
+        },
+        "orquestrador.configPort": {
+          "type": "number",
+          "default": 47615,
+          "minimum": 1024,
+          "maximum": 65000,
+          "description": "Porta do app de configuração no navegador (só 127.0.0.1). Se estiver ocupada, usa uma das 10 seguintes."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node esbuild.mjs && node --test test/",
+    "package": "npm run typecheck && npm run compile -- --production && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "dependencies": {
+    "highlight.js": "^11.10.0",
+    "markdown-it": "^14.1.0"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^20.14.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}

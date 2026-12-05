@@ -1,0 +1,329 @@
+'use strict';
+// Extension host (ChatViewProvider) de ponta a ponta contra os dois mocks, com um `vscode` falso.
+const Module = require('node:module');
+const origResolve = Module._resolveFilename;
+Module._resolveFilename = function (req, ...rest) {
+  if (req === 'vscode') return require.resolve('./fake-vscode.js');
+  return origResolve.call(this, req, ...rest);
+};
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vscode = require('./fake-vscode.js');
+const dl = require('./mock-directline.js');
+const oa = require('./mock-openai.js');
+const { ChatViewProvider } = require('../out/chatViewProvider.js');
+const { LEGACY_SECRET_KEY, secretKeyFor } = require('../out/agents.js');
+
+let dlServer;
+let oaServer;
+before(async () => {
+  dlServer = await dl.start({ replyDelayMs: 120, greeting: false });
+  oaServer = await oa.start();
+  Object.assign(vscode.__config, { idleSeconds: 0.3, timeoutSeconds: 20, userId: 'vscode-test' });
+});
+after(async () => {
+  await dlServer.close();
+  await oaServer.close();
+});
+
+/** Provider com webview pronta e agentes cadastrados (com segredo). */
+async function setup(agents = [], opts = {}) {
+  const ctx = vscode.makeContext();
+  const p = new ChatViewProvider(ctx, vscode.log);
+  const v = vscode.makeView();
+  p.resolveWebviewView(v.view);
+  const ids = {};
+  for (const a of agents) {
+    const saved = await p.store.save(a);
+    if (a.secret !== null) await p.store.setSecret(saved.id, a.secret ?? (a.kind === 'openai' ? oa.KEY : dl.SECRET));
+    ids[a.name] = saved.id;
+  }
+  if (opts.select) await p.store.setSelection(opts.select(ids));
+  const init = v.waitFor((m) => m.type === 'init');
+  v.send({ type: 'ready' });
+  return { p, v, ctx, ids, init: await init };
+}
+const DL = (name = 'Orquestrador', extra = {}) => ({ name, kind: 'directline', endpoint: dlServer.url, discardGreeting: false, ...extra });
+const GPT = (name = 'GPT', extra = {}) => ({ name, kind: 'openai', endpoint: oaServer.url, model: 'gpt-test', auth: 'bearer', ...extra });
+const ask = (v, text) => v.send({ type: 'send', text, attachments: [], contexts: [] });
+const idle = (v) => v.waitFor((m) => m.type === 'busy' && m.busy === false, 30000);
+const bots = (v) => v.posted.filter((m) => m.type === 'append' && m.message.role === 'bot').map((m) => m.message);
+
+test('sem agentes: tela de boas-vindas (lista vazia)', async () => {
+  const { init } = await setup();
+  assert.deepEqual(init.agents, []);
+  assert.deepEqual(init.selection.ids, []);
+});
+
+test('migração da v1: segredo único vira o agente "Orquestrador"', async () => {
+  const ctx = vscode.makeContext({ [LEGACY_SECRET_KEY]: 'segredo-antigo' });
+  const p = new ChatViewProvider(ctx, vscode.log);
+  assert.equal(await p.store.migrateLegacy(dlServer.url), true);
+  const [a] = p.store.list();
+  assert.equal(a.name, 'Orquestrador');
+  assert.equal(a.kind, 'directline');
+  assert.equal(await p.store.getSecret(a.id), 'segredo-antigo');
+  assert.equal(ctx.secrets._map.has(LEGACY_SECRET_KEY), false);
+  assert.deepEqual(p.store.selection().ids, [a.id]);
+  assert.equal(await p.store.migrateLegacy(dlServer.url), false, 'idempotente');
+});
+
+test('agente único (Copilot Studio): grupo, slot, resposta com badges', async () => {
+  const { v, ids } = await setup([DL()]);
+  ask(v, 'Como criar um storage seguro?');
+  await idle(v);
+  const group = v.posted.find((m) => m.type === 'append' && m.message.role === 'group').message;
+  assert.equal(group.mode, 'single');
+  assert.deepEqual(group.stages.map((s) => s.agents.map((a) => a.name)), [['Orquestrador']]);
+  const [bot] = bots(v);
+  assert.equal(bot.groupId, group.id);
+  assert.equal(bot.agentId, ids.Orquestrador);
+  assert.deepEqual(bot.specialists, ['Esp-Terraform', 'Esp-Segurança']);
+  assert.ok(v.posted.some((m) => m.type === 'slotStatus' && m.status === 'running' && m.agentId === ids.Orquestrador));
+});
+
+test('lado a lado: Copilot Studio + API HTTP com streaming', async () => {
+  const { v } = await setup([DL(), GPT()], { select: (ids) => ({ ids: [ids.Orquestrador, ids.GPT], mode: 'parallel' }) });
+  ask(v, 'Compare as abordagens');
+  await idle(v);
+  const group = v.posted.find((m) => m.type === 'append' && m.message.role === 'group').message;
+  assert.equal(group.mode, 'parallel');
+  assert.equal(group.stages.length, 1);
+  assert.equal(group.stages[0].agents.length, 2);
+  assert.deepEqual(bots(v).map((b) => b.agentName).sort(), ['GPT', 'Orquestrador']);
+  assert.ok(v.posted.some((m) => m.type === 'partial'), 'streaming chegou como parcial');
+  // As duas receberam a mesma pergunta
+  assert.equal(dlServer.state.userMessages.at(-1), 'Compare as abordagens');
+  assert.equal(oaServer.state.bodies.at(-1).messages.at(-1).content, 'Compare as abordagens');
+});
+
+test('em sequência: o segundo agente recebe a resposta do primeiro', async () => {
+  const { v } = await setup([GPT('Primeiro'), DL('Revisor')], { select: (ids) => ({ ids: [ids.Primeiro, ids.Revisor], mode: 'chain' }) });
+  ask(v, 'Escreva o Terraform');
+  await idle(v);
+  const group = v.posted.find((m) => m.type === 'append' && m.message.role === 'group').message;
+  assert.equal(group.mode, 'chain');
+  assert.deepEqual(group.stages.map((s) => s.agents[0].name), ['Primeiro', 'Revisor']);
+  const sentToSecond = dlServer.state.userMessages.at(-1);
+  assert.match(sentToSecond, /Pergunta original do usuário:\nEscreva o Terraform/);
+  assert.match(sentToSecond, /Resposta do agente Primeiro:/);
+  assert.ok(sentToSecond.includes(oa.REPLY));
+  assert.equal(bots(v).length, 2);
+});
+
+test('fluxo: etapa paralela + etapa com instrução própria (com $& literal)', async () => {
+  const { v, p, ids } = await setup([DL(), GPT(), GPT('Consolidador')]);
+  const flow = await p.store.saveFlow({
+    name: 'Revisão',
+    stages: [{ agentIds: [ids.Orquestrador, ids.GPT] }, { agentIds: [ids.Consolidador], prompt: 'Consolide ($&): {resposta}\nPergunta: {pergunta}' }],
+  });
+  v.send({ type: 'select', ids: [ids.Orquestrador], mode: 'parallel', flowId: flow.id });
+  await v.waitFor((m) => m.type === 'agents' && m.selection.flowId === flow.id);
+  ask(v, 'Pergunta do fluxo');
+  await idle(v);
+  const group = v.posted.find((m) => m.type === 'append' && m.message.role === 'group').message;
+  assert.equal(group.mode, 'flow');
+  assert.equal(group.flowName, 'Revisão');
+  assert.deepEqual(group.stages.map((s) => s.agents.map((a) => a.name)), [['Orquestrador', 'GPT'], ['Consolidador']]);
+  const last = oaServer.state.bodies.at(-1).messages.at(-1).content;
+  assert.ok(last.startsWith('Consolide ($&): ### Orquestrador\n'), 'instrução da etapa, $& literal');
+  assert.match(last, /### GPT\n/);
+  assert.match(last, /Pergunta: Pergunta do fluxo$/);
+  assert.equal(bots(v).length, 3);
+});
+
+test('fluxo: o mesmo agente em duas etapas (responde e depois consolida)', async () => {
+  const { v, p, ids } = await setup([GPT()]);
+  const flow = await p.store.saveFlow({ name: 'Auto-revisão', stages: [{ agentIds: [ids.GPT] }, { agentIds: [ids.GPT], prompt: 'Revise: {resposta}' }] });
+  await p.store.setSelection({ ids: [ids.GPT], mode: 'parallel', flowId: flow.id });
+  ask(v, 'q');
+  await idle(v);
+  const b = bots(v);
+  assert.deepEqual(b.map((x) => x.stage), [0, 1]);
+  assert.ok(v.posted.some((m) => m.type === 'slotStatus' && m.status === 'running' && m.stage === 1));
+  assert.ok(oaServer.state.bodies.at(-1).messages.at(-1).content.startsWith('Revise: ### Revisão'));
+});
+
+test('fluxo: se a etapa inteira falha, as próximas não rodam', async () => {
+  const { v, p, ids } = await setup([GPT('Quebrado', { model: 'nao-existe' }), GPT('Depois')]);
+  const flow = await p.store.saveFlow({ name: 'F', stages: [{ agentIds: [ids.Quebrado] }, { agentIds: [ids.Depois] }] });
+  await p.store.setSelection({ ids: [], mode: 'parallel', flowId: flow.id });
+  const before = oaServer.state.bodies.length;
+  ask(v, 'x');
+  await idle(v);
+  const err = v.posted.find((m) => m.type === 'append' && m.message.role === 'error').message;
+  assert.equal(err.agentName, 'Quebrado');
+  assert.match(err.text, /does not exist/);
+  assert.ok(v.posted.some((m) => m.type === 'append' && m.message.role === 'notice' && m.message.agentId === ids.Depois && /Não executado/.test(m.message.text)));
+  assert.equal(oaServer.state.bodies.length, before + 1, 'só a primeira etapa chamou a API');
+});
+
+test('falta segredo: avisa e não envia', async () => {
+  const { v } = await setup([GPT('SemChave', { secret: null })]);
+  const t = v.waitFor((m) => m.type === 'toast');
+  ask(v, 'oi');
+  const toast = await t;
+  assert.match(toast.text, /SemChave/);
+  assert.equal(toast.action, 'agents');
+  assert.ok(!v.posted.some((m) => m.type === 'append'));
+});
+
+test('erro com "Tentar de novo" depois de corrigir o agente', async () => {
+  const { v, ids, p } = await setup([GPT('G', { model: 'nao-existe' })]);
+  ask(v, 'pergunta');
+  await idle(v);
+  const err = v.posted.find((m) => m.type === 'append' && m.message.role === 'error').message;
+  assert.equal(err.errorTitle, 'Erro na API');
+  assert.equal(err.retry, true);
+  await v.send({ type: 'saveAgent', agent: { ...p.store.get(ids.G), model: 'gpt-test' } });
+  const removed = v.waitFor((m) => m.type === 'remove' && m.id === err.id);
+  v.send({ type: 'retry', errorId: err.id });
+  await removed;
+  await idle(v);
+  assert.equal(bots(v).at(-1).agentName, 'G');
+});
+
+test('digitação assistida: editor (posição, seleção, um único desfazer), destino mudou, sem editor, terminal', async () => {
+  const { v } = await setup([GPT()]);
+  // Editor com texto e cursor no início da linha 2.
+  const doc = new vscode.FakeDocument('linha1\nlinha2\n', '/w/main.tf', 'terraform');
+  const ed = new vscode.FakeEditor(doc);
+  ed.selection = new vscode.Selection(new vscode.Position(1, 0), new vscode.Position(1, 0));
+  vscode.window.visibleTextEditors = [ed];
+  vscode.window.activeTextEditor = ed;
+  const label = 'main.tf · linha 2';
+  const code = 'resource "x" "y" {\n  a = 1\n}\n';
+  vscode.__config.typingAnimation = true;
+  await v.send({ type: 'typeCode', code, lang: 'hcl', target: 'editor', confirmedLabel: label });
+  assert.equal(doc.text, `linha1\n${code}linha2\n`);
+  assert.equal(ed.undoStops[0][0], true, 'primeiro pedaço abre o desfazer');
+  assert.ok(ed.undoStops.slice(1, -1).every(([b, a]) => !b && !a), 'meio sem paradas');
+  assert.equal(ed.undoStops.at(-1)[1], true, 'último fecha o desfazer');
+  assert.match(v.posted.filter((m) => m.type === 'toast').at(-1).text, /Digitado em main.tf: 4 linha/);
+
+  // Substitui a seleção.
+  ed.selection = new vscode.Selection(new vscode.Position(0, 0), new vscode.Position(0, 6));
+  vscode.__config.typingAnimation = false;
+  await v.send({ type: 'typeCode', code: 'LINHA_UM', lang: '', target: 'editor', confirmedLabel: 'main.tf · substituindo 1 linha(s) a partir da 1' });
+  assert.ok(doc.text.startsWith('LINHA_UM\nresource'));
+
+  // Destino mudou depois do "sim" no chat -> pergunta de novo (resposta: não).
+  const infoBefore = vscode.__calls.info.length;
+  vscode.__infoAnswers.push(undefined);
+  await v.send({ type: 'typeCode', code: 'NAO', lang: '', target: 'editor', confirmedLabel: 'outro.ts · linha 9' });
+  assert.equal(vscode.__calls.info.length, infoBefore + 1);
+  assert.ok(!doc.text.includes('NAO'));
+
+  // Sem editor -> arquivo novo com a linguagem certa.
+  vscode.window.visibleTextEditors = [];
+  vscode.window.activeTextEditor = undefined;
+  await v.send({ type: 'typeCode', code: 'x = 1', lang: 'hcl', target: 'editor', confirmedLabel: 'novo arquivo' });
+  assert.deepEqual(vscode.__calls.opened.at(-1), { content: '', language: 'terraform' });
+  assert.equal(vscode.window.activeTextEditor.document.text, 'x = 1');
+
+  // Terminal: uma linha só digita; várias linhas sem executar é recusado; executar envia.
+  await v.send({ type: 'typeCode', code: 'Get-AzContext\n', lang: 'powershell', target: 'terminal', execute: false });
+  assert.deepEqual(vscode.__calls.terminal.at(-1), { name: 'Orquestrador', text: 'Get-AzContext', exec: false });
+  const n = vscode.__calls.terminal.length;
+  await v.send({ type: 'typeCode', code: 'a\nb', lang: 'bash', target: 'terminal', execute: false });
+  assert.equal(vscode.__calls.terminal.length, n);
+  assert.match(v.posted.filter((m) => m.type === 'toast').at(-1).text, /várias linhas só podem ser executados/);
+  await v.send({ type: 'typeCode', code: 'a\nb', lang: 'bash', target: 'terminal', execute: true });
+  assert.deepEqual(vscode.__calls.terminal.at(-1), { name: 'Orquestrador', text: 'a\nb', exec: true });
+});
+
+test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada de segredo', async () => {
+  const { v, p, ids, ctx } = await setup([DL(), GPT()]);
+  p.openConfig('flows');
+  const panel = vscode.__calls.panels.at(-1).panel;
+  assert.match(panel.webview.html, /default-src 'none'/);
+  assert.match(panel.webview.html, /script-src 'nonce-[0-9a-f]{32}'/);
+  assert.ok(!/unsafe-inline/.test(panel.webview.html));
+  const pv = panel.__v;
+  let seq = 0;
+  const call = async (method, params) => {
+    const id = ++seq;
+    const r = pv.waitFor((m) => m.type === 'rpc' && m.id === id);
+    pv.send({ id, method, params });
+    const res = await r;
+    if (res.error) throw new Error(res.error);
+    return res.result;
+  };
+  const st = await call('getState');
+  assert.equal(st.agents.length, 2);
+  assert.ok(st.agents.every((a) => a.hasSecret === true));
+  assert.ok(!JSON.stringify(st).includes(dl.SECRET) && !JSON.stringify(st).includes(oa.KEY), 'estado sem segredos');
+
+  await assert.rejects(call('saveFlow', { flow: { name: 'Vazio', stages: [{ agentIds: [] }] } }), /pelo menos um agente/);
+  const f = await call('saveFlow', { flow: { name: 'Dupla', stages: [{ agentIds: [ids.Orquestrador, 'fantasma'] }, { agentIds: [ids.GPT], prompt: '  ' }] } });
+  assert.deepEqual(f.stages, [{ agentIds: [ids.Orquestrador] }, { agentIds: [ids.GPT] }], 'ids inválidos e prompt vazio removidos');
+  await assert.rejects(call('saveFlow', { flow: { name: 'dupla', stages: [{ agentIds: [ids.GPT] }] } }), /Já existe/);
+
+  const pushed = v.waitFor((m) => m.type === 'agents' && m.selection.flowId === f.id);
+  await call('useFlow', { id: f.id });
+  assert.equal((await pushed).flows.length, 1, 'chat recebeu o fluxo');
+
+  await call('saveSettings', { settings: { timeoutSeconds: 99, naoExiste: 1, chainPrompt: 'X {resposta}' } });
+  assert.equal(vscode.__config.timeoutSeconds, 99);
+  assert.equal(vscode.__config.chainPrompt, 'X {resposta}');
+  assert.ok(!('naoExiste' in vscode.__config));
+  vscode.__config.timeoutSeconds = 20;
+  delete vscode.__config.chainPrompt;
+
+  // Segredo pela caixa de senha do VS Code (não pelo app).
+  vscode.__inputQueue.push('novo-segredo');
+  await call('setSecret', { id: ids.GPT });
+  assert.equal(ctx.secrets._map.get(secretKeyFor(ids.GPT)), 'novo-segredo');
+  assert.match(vscode.__calls.inputBox.at(-1), /Chave da API — GPT/);
+
+  const t = await call('testAgent', { id: ids.Orquestrador });
+  assert.equal(t.ok, true);
+  assert.match(t.text, /Conectado/);
+
+  // Remover agente tira ele do fluxo.
+  await call('deleteAgent', { id: ids.Orquestrador });
+  const after = await call('getState');
+  assert.deepEqual(after.flows[0].stages, [{ agentIds: [ids.GPT] }]);
+  assert.equal(ctx.secrets._map.has(secretKeyFor(ids.Orquestrador)), false);
+  await assert.rejects(call('metodoInventado'), /desconhecido/);
+});
+
+test('chat: HTML com CSP estrita, sem segredos no que vai para o webview', async () => {
+  const { v } = await setup([DL()]);
+  const html = v.view.webview.html;
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /img-src vscode-resource: data: blob:/);
+  ask(v, 'oi');
+  await idle(v);
+  const all = JSON.stringify(v.posted);
+  assert.ok(!all.includes(dl.SECRET));
+  assert.ok(!/tok-[0-9a-f]{8}/.test(all));
+});
+
+test('anexar do disco e limite de 15 MB', async () => {
+  const { v } = await setup([DL()]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-'));
+  const small = path.join(dir, 'dados.csv');
+  const big = path.join(dir, 'grande.pdf');
+  fs.writeFileSync(small, 'a,b\n1,2\n');
+  fs.writeFileSync(big, Buffer.alloc(15 * 1024 * 1024 + 1));
+  vscode.__nextOpenDialog = [vscode.Uri.file(small), vscode.Uri.file(big)];
+  const added = v.waitFor((m) => m.type === 'addAttachments');
+  const toast = v.waitFor((m) => m.type === 'toast');
+  await v.send({ type: 'pickFiles' });
+  const items = (await added).items;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].mime, 'text/csv');
+  assert.match((await toast).text, /grande\.pdf.*15 MB/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('log do host sem segredo, chave nem conteúdo', () => {
+  const all = vscode.log.lines.join('\n');
+  assert.ok(vscode.log.lines.length > 10);
+  for (const s of [dl.SECRET, oa.KEY, 'novo-segredo', 'segredo-antigo', 'Escreva o Terraform', 'Storage Account']) assert.ok(!all.includes(s), s);
+});

@@ -1,0 +1,40 @@
+import * as esbuild from 'esbuild';
+
+const production = process.argv.includes('--production');
+const watch = process.argv.includes('--watch');
+
+/** Bundle da extensão (vai no .vsix). */
+const extension = {
+  entryPoints: ['src/extension.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node18',
+  outfile: 'dist/extension.js',
+  external: ['vscode'],
+  minify: production,
+  sourcemap: !production,
+  sourcesContent: false,
+  logLevel: 'info',
+};
+
+/** Módulos sem dependência do vscode, compilados isolados para os testes (não vão no .vsix). */
+const testLibs = {
+  entryPoints: ['src/directline.ts', 'src/markdown.ts', 'src/openaiClient.ts', 'src/agents.ts', 'src/configServer.ts', 'src/chatViewProvider.ts'],
+  external: ['vscode'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node18',
+  outdir: 'out',
+  logLevel: 'warning',
+};
+
+if (watch) {
+  const ctx = await esbuild.context(extension);
+  await ctx.watch();
+  console.log('[watch] observando alterações…');
+} else {
+  await esbuild.build(extension);
+  if (!production) await esbuild.build(testLibs);
+}

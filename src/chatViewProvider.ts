@@ -1,0 +1,984 @@
+import * as vscode from 'vscode';
+import * as path from 'node:path';
+import { DirectLineAttachment, DirectLineClient, DirectLineError } from './directline';
+import { OpenAIClient } from './openaiClient';
+import { AgentClient, AgentConfig, AgentStore, Flow, needsSecret, secretKeyFor } from './agents';
+import { ConfigServer, configHtml } from './configServer';
+import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
+import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
+
+const HISTORY_KEY = 'orquestrador.history.v1';
+const MAX_HISTORY = 300;
+export const MAX_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_INLINE_CONTEXT = 24_000;
+export const DEFAULT_CHAIN_PROMPT =
+  'Pergunta original do usuário:\n{pergunta}\n\nResposta do agente {agente}:\n{resposta}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.';
+
+type Role = 'user' | 'bot' | 'notice' | 'error' | 'group';
+type GroupMode = 'single' | 'parallel' | 'chain' | 'flow';
+
+interface GroupStage {
+  agents: GroupAgent[];
+  prompt?: string;
+}
+
+const SETTINGS_KEYS = ['endpoint', 'userId', 'timeoutSeconds', 'idleSeconds', 'discardGreeting', 'chainPrompt', 'typingAnimation', 'configPort'] as const;
+
+interface GroupAgent {
+  id: string;
+  name: string;
+  color: number;
+  kind: string;
+}
+
+interface StoredMessage {
+  id: string;
+  role: Role;
+  text: string;
+  time: number;
+  // user
+  attachments?: string[];
+  contexts?: string[];
+  // group
+  mode?: GroupMode;
+  stages?: GroupStage[];
+  flowName?: string;
+  // bot / error / notice dentro de um grupo
+  groupId?: string;
+  agentId?: string;
+  /** Etapa dentro do grupo (o mesmo agente pode aparecer em mais de uma). */
+  stage?: number;
+  agentName?: string;
+  color?: number;
+  elapsedMs?: number;
+  partial?: boolean;
+  errorTitle?: string;
+  retry?: boolean;
+}
+
+interface IncomingAttachment {
+  name: string;
+  mime: string;
+  data: string; // base64
+}
+
+interface EditorContext {
+  label: string;
+  fileName: string;
+  language: string;
+  text: string;
+}
+
+interface RunInput {
+  text: string;
+  files: DirectLineAttachment[];
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.txt': 'text/plain', '.log': 'text/plain',
+  '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.xml': 'application/xml',
+  '.yaml': 'text/yaml', '.yml': 'text/yaml',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+export function mimeFor(name: string, given?: string): string {
+  if (given && given !== 'application/octet-stream') return given;
+  const ext = path.extname(name).toLowerCase();
+  return MIME_BY_EXT[ext] ?? (/\.(tf|tfvars|hcl|ps1|sh|py|ts|js|cs|sql|bicep|kql|ini|conf)$/i.test(name) ? 'text/plain' : 'application/octet-stream');
+}
+
+const newId = () => globalThis.crypto.randomUUID();
+
+export class ChatViewProvider implements vscode.WebviewViewProvider {
+  readonly store: AgentStore;
+  private readonly webviews = new Set<vscode.Webview>();
+  private panel?: vscode.WebviewPanel;
+  private clients = new Map<string, AgentClient>();
+  private abort?: AbortController;
+  private busy = false;
+  private generation = 0;
+  private messages: StoredMessage[];
+  private restoredNoticePending: boolean;
+  private inputs = new Map<string, RunInput>();
+  private readonly tracker: EditorTracker;
+  private configPanel?: vscode.WebviewPanel;
+  private readonly server: ConfigServer;
+
+  constructor(
+    private readonly ctx: vscode.ExtensionContext,
+    private readonly log: vscode.LogOutputChannel,
+  ) {
+    this.store = new AgentStore(ctx.globalState, ctx.secrets, newId);
+    this.messages = ctx.workspaceState.get<StoredMessage[]>(HISTORY_KEY, []);
+    this.restoredNoticePending = this.messages.length > 0;
+    this.tracker = new EditorTracker();
+    this.tracker.onDidChange((target) => this.post({ type: 'target', target }));
+    this.server = new ConfigServer(vscode.Uri.joinPath(ctx.extensionUri, 'media').fsPath, (m, p) => this.rpc(m, p, 'browser'), (ev) =>
+      this.log.info(ev),
+    );
+  }
+
+  // ------------------------------------------------------------ webviews (view lateral + aba do editor)
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.attach(view.webview);
+    view.onDidDispose(() => this.webviews.delete(view.webview));
+  }
+
+  openPanel(): void {
+    if (this.panel) {
+      this.panel.reveal();
+      return;
+    }
+    const p = vscode.window.createWebviewPanel('orquestrador.panel', 'Orquestrador', vscode.ViewColumn.Active, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, 'media')],
+    });
+    p.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'icon.svg');
+    this.panel = p;
+    this.attach(p.webview);
+    p.onDidDispose(() => {
+      this.webviews.delete(p.webview);
+      this.panel = undefined;
+    });
+  }
+
+  private attach(webview: vscode.Webview): void {
+    const media = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
+    webview.options = { enableScripts: true, localResourceRoots: [media] };
+    webview.html = this.html(webview);
+    this.webviews.add(webview);
+    webview.onDidReceiveMessage((m) => this.onMessage(m, webview).catch((e) => this.log.error(`erro no handler: ${errMsg(e)}`)));
+  }
+
+  dispose(): void {
+    this.server.stop();
+    this.abort?.abort();
+    this.clients.forEach((c) => c.dispose());
+    this.tracker.dispose();
+  }
+
+  async onSecretChanged(key: string): Promise<void> {
+    const agent = this.store.list().find((a) => secretKeyFor(a.id) === key);
+    if (agent) this.resetClient(agent.id);
+    await this.notify();
+  }
+
+  onConfigChanged(): void {
+    this.log.info('configuração alterada: os agentes abrem novas conversas');
+    this.resetAllClients();
+  }
+
+  focusInput(): void {
+    this.post({ type: 'focus' });
+  }
+
+  showAgents(): void {
+    this.post({ type: 'showAgents' });
+  }
+
+  async newChat(): Promise<void> {
+    this.generation++;
+    this.abort?.abort();
+    this.resetAllClients();
+    this.messages = [];
+    this.inputs.clear();
+    this.restoredNoticePending = false;
+    await this.persist();
+    this.log.info('nova conversa');
+    await this.postInit();
+    this.focusInput();
+  }
+
+  async attachFromEditor(): Promise<void> {
+    const editor = this.tracker.editor();
+    if (!editor) {
+      vscode.window.showInformationMessage('Orquestrador: abra um arquivo no editor para anexá-lo.');
+      return;
+    }
+    const doc = editor.document;
+    const sel = editor.selection;
+    const fileName = path.basename(doc.fileName) || 'sem-titulo';
+    const text = sel.isEmpty ? doc.getText() : doc.getText(sel);
+    const label = sel.isEmpty ? fileName : `${fileName}:${sel.start.line + 1}-${sel.end.line + 1}`;
+    if (Buffer.byteLength(text) > MAX_FILE_BYTES) {
+      vscode.window.showWarningMessage('Orquestrador: o arquivo passa de 15 MB e não pode ser anexado.');
+      return;
+    }
+    if (!this.panel?.visible) await vscode.commands.executeCommand('orquestrador.chat.focus');
+    this.post({ type: 'addContext', context: { id: newId(), label, fileName, language: doc.languageId, text, lines: text.split('\n').length } });
+  }
+
+  /** Pergunta qual agente e pede o segredo/chave (InputBox de senha). */
+  async pickAndSetSecret(): Promise<void> {
+    const a = await this.pickAgent('Definir segredo/chave de qual agente?', (x) => needsSecret(x));
+    if (a) await this.promptSecret(a.id);
+  }
+
+  async pickAndClearSecret(): Promise<void> {
+    const a = await this.pickAgent('Apagar o segredo/chave de qual agente?', (x) => needsSecret(x));
+    if (!a) return;
+    await this.ctx.secrets.delete(secretKeyFor(a.id));
+    vscode.window.showInformationMessage(`Orquestrador: segredo de "${a.name}" apagado.`);
+  }
+
+  // ------------------------------------------------------------ mensagens do webview
+
+  private async onMessage(m: { type: string; [k: string]: any }, from: vscode.Webview): Promise<void> {
+    switch (m.type) {
+      case 'ready':
+        return this.postInit(from);
+      case 'send':
+        return this.handleSend(String(m.text ?? ''), m.attachments ?? [], m.contexts ?? []);
+      case 'stop':
+        this.abort?.abort();
+        return;
+      case 'retry':
+        return this.retry(String(m.errorId));
+      case 'newChat':
+        return this.newChat();
+      case 'select':
+        await this.store.setSelection({ ids: m.ids ?? [], mode: m.mode, flowId: m.flowId  });
+        return this.notify();
+      case 'saveAgent':
+        return this.saveAgent(m.agent ?? {});
+      case 'deleteAgent':
+        return this.deleteAgent(String(m.id));
+      case 'setAgentSecret':
+        return this.promptSecret(String(m.id));
+      case 'testAgent':
+        return this.testAgent(String(m.id));
+      case 'copy':
+        await vscode.env.clipboard.writeText(String(m.text ?? ''));
+        this.post({ type: 'copied', token: m.token });
+        return;
+      case 'typeCode':
+        return this.typeCode(String(m.code ?? ''), String(m.lang ?? ''), m.target === 'terminal' ? 'terminal' : 'editor', !!m.execute, m.confirmedLabel);
+      case 'openLink':
+        return this.openLink(String(m.href ?? ''));
+      case 'pickFiles':
+        return this.pickFiles();
+      case 'dropUris':
+        return this.readUris((m.uris as string[]).map((u) => vscode.Uri.parse(u)));
+      case 'attachEditor':
+        return this.attachFromEditor();
+      case 'openPanel':
+        return this.openPanel();
+      case 'openConfig':
+        return this.openConfig(m.section);
+      case 'openConfigBrowser':
+        try {
+          await this.openConfigInBrowser();
+        } catch (e) {
+          this.post({ type: 'toast', level: 'warn', text: errMsg(e) });
+        }
+        return;
+      case 'showLog':
+        this.log.show();
+        return;
+    }
+  }
+
+  private async handleSend(text: string, attachments: IncomingAttachment[], contexts: EditorContext[]): Promise<void> {
+    if (this.busy) return;
+    if (!text.trim() && !attachments.length && !contexts.length) return;
+    const plan = this.plan();
+    if (!plan) {
+      this.post({ type: 'toast', level: 'warn', text: 'Cadastre ou escolha pelo menos um agente.', action: 'agents' });
+      return;
+    }
+    const all = [...new Map(plan.stages.flatMap((st) => st.agents).map((a) => [a.id, a])).values()];
+    const missing: string[] = [];
+    for (const a of all) if (needsSecret(a) && !(await this.store.hasSecret(a.id))) missing.push(a.name);
+    if (missing.length) {
+      this.post({ type: 'toast', level: 'warn', text: `Defina o segredo/chave de: ${missing.join(', ')}.`, action: 'agents' });
+      return;
+    }
+
+    let payload: RunInput;
+    try {
+      payload = this.buildPayload(text, attachments, contexts);
+    } catch (e) {
+      this.post({ type: 'toast', level: 'warn', text: errMsg(e) });
+      return;
+    }
+
+    await this.add({
+      id: newId(),
+      role: 'user',
+      text,
+      time: Date.now(),
+      attachments: attachments.map((a) => a.name),
+      contexts: contexts.map((c) => c.label),
+    });
+    const groupId = newId();
+    await this.add({
+      id: groupId,
+      role: 'group',
+      text: '',
+      time: Date.now(),
+      mode: plan.mode,
+      flowName: plan.flowName,
+      stages: plan.stages.map((st) => ({
+        agents: st.agents.map((a) => ({ id: a.id, name: a.name, color: a.color, kind: a.kind })),
+        ...(st.prompt ? { prompt: st.prompt } : {}),
+      })),
+    });
+
+    const gen = this.generation;
+    this.setBusy(true);
+    try {
+      let prev: Array<{ name: string; text: string }> = [];
+      for (let i = 0; i < plan.stages.length; i++) {
+        const st = plan.stages[i];
+        const input = i === 0 ? payload : { text: this.stageText(payload.text, prev, st.prompt), files: [] };
+        const outs = await Promise.all(st.agents.map((a) => this.runAgent(groupId, a, input, gen, i)));
+        if (gen !== this.generation) return;
+        prev = st.agents.map((a, k) => ({ name: a.name, text: outs[k] ?? '' })).filter((o) => o.text);
+        if (!prev.length && i < plan.stages.length - 1) {
+          for (let j = i + 1; j < plan.stages.length; j++) {
+            for (const rest of plan.stages[j].agents) {
+              this.post({ type: 'slotStatus', groupId, agentId: rest.id, stage: j, status: 'skipped' });
+              await this.add({ id: newId(), role: 'notice', groupId, agentId: rest.id, stage: j, text: 'Não executado: a etapa anterior não terminou.', time: Date.now() });
+            }
+          }
+          break;
+        }
+      }
+    } finally {
+      if (gen === this.generation) this.setBusy(false);
+    }
+  }
+
+  /** Converte a seleção atual (agentes + modo, ou fluxo) em etapas. */
+  private plan(): { mode: GroupMode; flowName?: string; stages: Array<{ agents: AgentConfig[]; prompt?: string }> } | undefined {
+    const sel = this.store.selection();
+    if (sel.flowId) {
+      const flow = this.store.flow(sel.flowId);
+      if (flow) {
+        const stages = flow.stages
+          .map((st) => ({ agents: st.agentIds.map((id) => this.store.get(id)).filter((a): a is AgentConfig => !!a), prompt: st.prompt }))
+          .filter((st) => st.agents.length);
+        if (stages.length) return { mode: 'flow', flowName: flow.name, stages };
+      }
+    }
+    const agents = sel.ids.map((id) => this.store.get(id)).filter((a): a is AgentConfig => !!a);
+    if (!agents.length) return undefined;
+    if (agents.length === 1) return { mode: 'single', stages: [{ agents }] };
+    if (sel.mode === 'chain') return { mode: 'chain', stages: agents.map((a) => ({ agents: [a] })) };
+    return { mode: 'parallel', stages: [{ agents }] };
+  }
+
+  private stageText(question: string, prev: Array<{ name: string; text: string }>, prompt?: string): string {
+    const tpl = prompt || vscode.workspace.getConfiguration('orquestrador').get<string>('chainPrompt') || DEFAULT_CHAIN_PROMPT;
+    const answer = prev.length === 1 ? prev[0].text : prev.map((o) => `### ${o.name}\n${o.text}`).join('\n\n');
+    const names = prev.map((o) => o.name).join(', ');
+    // Função como substituto: evita que "$&" etc. dentro das respostas sejam interpretados.
+    return tpl
+      .replace(/\{pergunta\}/g, () => question)
+      .replace(/\{agente\}/g, () => names)
+      .replace(/\{resposta\}/g, () => answer);
+  }
+
+  /** Roda um agente dentro de um grupo. Devolve o texto, ou undefined se falhou/cancelou. */
+  private async runAgent(groupId: string, agent: AgentConfig, input: RunInput, gen: number, stage = 0): Promise<string | undefined> {
+    const key = `${groupId}:${stage}:${agent.id}`;
+    this.inputs.set(key, input);
+    if (this.inputs.size > 60) this.inputs.delete(this.inputs.keys().next().value!);
+    const started = Date.now();
+    this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'running', start: started });
+
+    let lastPartial = 0;
+    let pendingPartial: NodeJS.Timeout | undefined;
+    const sendPartial = (t: string) => {
+      const { body } = extractSpecialists(t);
+      const r = renderMarkdown(body);
+      this.post({ type: 'partial', groupId, agentId: agent.id, stage, html: r.html });
+    };
+    try {
+      const client = this.getClient(agent);
+      const r = await client.send(
+        input.text,
+        input.files,
+        {
+          onTyping: () => this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'typing' }),
+          onPartial: (t) => {
+            const now = Date.now();
+            clearTimeout(pendingPartial);
+            if (now - lastPartial > 120) {
+              lastPartial = now;
+              sendPartial(t);
+            } else {
+              pendingPartial = setTimeout(() => sendPartial(t), 130);
+            }
+          },
+          onReconnect: () =>
+            void this.add({
+              id: newId(),
+              role: 'notice',
+              groupId,
+              agentId: agent.id,
+              stage,
+              text: 'A sessão expirou e foi reaberta: o contexto anterior foi reiniciado e a pergunta foi reenviada.',
+              time: Date.now(),
+            }),
+        },
+        this.abort?.signal,
+      );
+      clearTimeout(pendingPartial);
+      if (gen !== this.generation) return undefined;
+      if (r.endedBy === 'timeout') {
+        await this.add({ id: newId(), role: 'notice', groupId, agentId: agent.id, stage, text: 'Tempo limite atingido: resposta parcial.', time: Date.now() });
+      }
+      await this.add({
+        id: newId(),
+        role: 'bot',
+        groupId,
+        agentId: agent.id,
+        stage,
+        agentName: agent.name,
+        color: agent.color,
+        text: r.text,
+        time: Date.now(),
+        elapsedMs: Date.now() - started,
+        partial: r.endedBy === 'timeout',
+      });
+      return r.text;
+    } catch (e) {
+      clearTimeout(pendingPartial);
+      if (gen === this.generation) await this.handleError(e, groupId, agent, started, stage);
+      return undefined;
+    }
+  }
+
+  private async handleError(e: unknown, groupId: string, agent: AgentConfig, started: number, stage: number): Promise<void> {
+    const base = { groupId, agentId: agent.id, stage, agentName: agent.name, color: agent.color, time: Date.now() };
+    if (e instanceof DirectLineError) {
+      this.log.warn(`[${agent.name}] falha: ${e.kind}${e.status ? ` (HTTP ${e.status})` : ''}`);
+      if (e.kind === 'aborted') {
+        if (e.partialText) await this.add({ ...base, id: newId(), role: 'bot', text: e.partialText, elapsedMs: Date.now() - started, partial: true });
+        await this.add({ ...base, id: newId(), role: 'notice', text: 'Resposta interrompida.' });
+        return;
+      }
+      const isDL = agent.kind === 'directline';
+      const map: Record<string, [string, string, boolean]> = {
+        nosecret: ['Sem segredo', `Defina o ${isDL ? 'segredo' : 'chave'} de "${agent.name}" em Agentes.`, true],
+        auth: [isDL ? 'Segredo recusado' : 'Chave recusada', `${e.message} Ajuste em Agentes → ${agent.name}.`, true],
+        network: ['Sem conexão', `Não foi possível falar com "${agent.name}". Verifique rede, proxy/VPN e a URL do agente.`, true],
+        timeout: ['Sem resposta', `${e.message}. Tente de novo ou aumente orquestrador.timeoutSeconds.`, true],
+        http: ['Erro na API', e.message + '.', true],
+        unsupported: ['Anexo não suportado', e.message, false],
+      };
+      const [title, detail, retry] = map[e.kind] ?? ['Erro', e.message, true];
+      if (e.kind === 'auth') this.resetClient(agent.id);
+      await this.add({ ...base, id: newId(), role: 'error', errorTitle: title, text: detail, retry });
+      return;
+    }
+    this.log.error(`[${agent.name}] erro inesperado: ${errMsg(e)}`);
+    await this.add({ ...base, id: newId(), role: 'error', errorTitle: 'Erro inesperado', text: errMsg(e), retry: true });
+  }
+
+  private async retry(errorId: string): Promise<void> {
+    if (this.busy) return;
+    const err = this.messages.find((x) => x.id === errorId);
+    const agent = err?.agentId ? this.store.get(err.agentId) : undefined;
+    const input = err ? this.inputs.get(`${err.groupId}:${err.stage ?? 0}:${err.agentId}`) : undefined;
+    if (!err || !agent || !input) {
+      this.post({ type: 'toast', level: 'warn', text: 'Não dá para repetir esta pergunta (agente removido ou dados não estão mais em memória). Envie de novo.' });
+      return;
+    }
+    this.messages = this.messages.filter((x) => x.id !== errorId);
+    this.post({ type: 'remove', id: errorId });
+    await this.persist();
+    const gen = this.generation;
+    this.setBusy(true);
+    try {
+      await this.runAgent(err.groupId!, agent, input, gen, err.stage ?? 0);
+    } finally {
+      if (gen === this.generation) this.setBusy(false);
+    }
+  }
+
+  private setBusy(b: boolean): void {
+    this.busy = b;
+    if (b) this.abort = new AbortController();
+    else this.abort = undefined;
+    this.post({ type: 'busy', busy: b, start: Date.now() });
+  }
+
+  private buildPayload(textIn: string, attachments: IncomingAttachment[], contexts: EditorContext[]): RunInput {
+    const files: DirectLineAttachment[] = [];
+    for (const a of attachments) {
+      const data = new Uint8Array(Buffer.from(a.data, 'base64'));
+      if (data.byteLength > MAX_FILE_BYTES) throw new Error(`${a.name} passa do limite de 15 MB.`);
+      files.push({ name: a.name, mime: mimeFor(a.name, a.mime), data });
+    }
+    const blocks: string[] = [];
+    for (const c of contexts) {
+      if (c.text.length <= MAX_INLINE_CONTEXT) {
+        const fence = c.text.includes('```') ? '````' : '```';
+        blocks.push(`Contexto do editor — \`${c.label}\`:\n${fence}${c.language}\n${c.text}\n${fence}`);
+      } else {
+        files.push({ name: `${c.fileName}.txt`.replace(/\.txt\.txt$/, '.txt'), mime: 'text/plain', data: new TextEncoder().encode(c.text) });
+        blocks.push(`(Contexto do editor anexado como arquivo: ${c.label})`);
+      }
+    }
+    let text = textIn.trim();
+    if (!text) text = files.length ? 'Analise o(s) anexo(s).' : 'Analise o contexto abaixo.';
+    return { text: blocks.length ? `${blocks.join('\n\n')}\n\n${text}` : text, files };
+  }
+
+  // ------------------------------------------------------------ app de configuração (aba do VS Code e navegador)
+
+  /** Abre o app de configuração numa aba do editor. */
+  openConfig(section?: string): void {
+    if (this.configPanel) {
+      this.configPanel.reveal();
+      if (section) void this.configPanel.webview.postMessage({ type: 'goto', section });
+      return;
+    }
+    const media = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
+    const p = vscode.window.createWebviewPanel('orquestrador.config', 'Orquestrador · Configuração', vscode.ViewColumn.Active, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [media],
+    });
+    p.iconPath = vscode.Uri.joinPath(media, 'icon.svg');
+    const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
+    const w = p.webview;
+    const csp = [
+      "default-src 'none'",
+      `img-src ${w.cspSource} data:`,
+      `style-src ${w.cspSource}`,
+      `font-src ${w.cspSource}`,
+      `script-src 'nonce-${nonce}'`,
+    ].join('; ');
+    w.html = configHtml({
+      script: w.asWebviewUri(vscode.Uri.joinPath(media, 'config.js')).toString(),
+      style: w.asWebviewUri(vscode.Uri.joinPath(media, 'config.css')).toString(),
+      csp,
+      nonce,
+      mode: 'webview',
+    });
+    w.onDidReceiveMessage(async (m: { id: number; method: string; params: unknown }) => {
+      try {
+        const result = await this.rpc(m.method, m.params, 'webview');
+        void w.postMessage({ type: 'rpc', id: m.id, result: result ?? null });
+      } catch (e) {
+        void w.postMessage({ type: 'rpc', id: m.id, error: errMsg(e) });
+      }
+    });
+    p.onDidDispose(() => (this.configPanel = undefined));
+    this.configPanel = p;
+    if (section) setTimeout(() => void w.postMessage({ type: 'goto', section }), 300);
+  }
+
+  async openConfigInBrowser(): Promise<string> {
+    const port = vscode.workspace.getConfiguration('orquestrador').get<number>('configPort', 47615);
+    const url = await this.server.start(port);
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+    return url.replace(/\?t=.*/, '');
+  }
+
+  stopConfigServer(): void {
+    this.server.stop();
+    this.log.info('app de configuração no navegador encerrado');
+  }
+
+  private async configState() {
+    const cfg = vscode.workspace.getConfiguration('orquestrador');
+    const settings: Record<string, unknown> = {};
+    for (const k of SETTINGS_KEYS) settings[k] = cfg.get(k);
+    settings.chainPrompt = settings.chainPrompt || DEFAULT_CHAIN_PROMPT;
+    return {
+      agents: await this.agentsView(),
+      flows: this.store.flows(),
+      selection: this.store.selection(),
+      settings,
+      server: this.server.running ? this.server.url?.replace(/\?t=.*/, '') : null,
+    };
+  }
+
+  /** RPC comum ao webview de configuração e ao navegador. Nunca recebe nem devolve segredos. */
+  private async rpc(method: string, p: any, origin: 'webview' | 'browser'): Promise<unknown> {
+    p = p ?? {};
+    switch (method) {
+      case 'getState':
+        return this.configState();
+      case 'saveAgent': {
+        const isNew = !p.agent?.id;
+        const a = await this.store.save(p.agent ?? {});
+        this.resetClient(a.id);
+        this.log.info(`agente ${isNew ? 'criado' : 'atualizado'}: ${a.name} (${a.kind})`);
+        await this.notify();
+        return a;
+      }
+      case 'deleteAgent':
+        this.resetClient(String(p.id));
+        await this.store.remove(String(p.id));
+        await this.notify();
+        return true;
+      case 'setSecret':
+        // Abre a caixa de senha do VS Code: o segredo não passa pelo app.
+        if (origin === 'browser') vscode.window.showInformationMessage('Orquestrador: digite o segredo na caixa que abriu no VS Code.');
+        await this.promptSecret(String(p.id));
+        return this.configState();
+      case 'clearSecret':
+        await this.ctx.secrets.delete(secretKeyFor(String(p.id)));
+        this.resetClient(String(p.id));
+        await this.notify();
+        return true;
+      case 'testAgent': {
+        const a = this.store.get(String(p.id));
+        if (!a) throw new Error('Agente não encontrado.');
+        try {
+          return { ok: true, text: await this.makeClient(a).testConnection() };
+        } catch (e) {
+          return { ok: false, text: errMsg(e) };
+        }
+      }
+      case 'saveFlow': {
+        const f = await this.store.saveFlow(p.flow ?? {});
+        await this.notify();
+        return f;
+      }
+      case 'deleteFlow':
+        await this.store.removeFlow(String(p.id));
+        await this.notify();
+        return true;
+      case 'useFlow': {
+        const sel = this.store.selection();
+        await this.store.setSelection({ ...sel, flowId: p.id ? String(p.id) : undefined });
+        await this.notify();
+        return true;
+      }
+      case 'saveSettings': {
+        const cfg = vscode.workspace.getConfiguration('orquestrador');
+        for (const [k, v] of Object.entries(p.settings ?? {})) {
+          if ((SETTINGS_KEYS as readonly string[]).includes(k)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
+        }
+        await this.notify();
+        return this.configState();
+      }
+      case 'openInBrowser':
+        return { url: await this.openConfigInBrowser() };
+      case 'stopServer':
+        this.stopConfigServer();
+        return true;
+      case 'openChat':
+        await vscode.commands.executeCommand('orquestrador.chat.focus');
+        return true;
+      default:
+        throw new Error(`Método desconhecido: ${method}`);
+    }
+  }
+
+  /** Propaga mudanças de configuração para o chat e para a aba de configuração. */
+  private async notify(): Promise<void> {
+    await this.postAgents();
+    if (this.configPanel) void this.configPanel.webview.postMessage({ type: 'state', state: await this.configState() });
+  }
+
+  // ------------------------------------------------------------ agentes
+
+  private async saveAgent(input: Partial<AgentConfig>): Promise<void> {
+    try {
+      const isNew = !input.id;
+      const agent = await this.store.save(input);
+      this.resetClient(agent.id);
+      this.log.info(`agente ${isNew ? 'criado' : 'atualizado'}: ${agent.name} (${agent.kind})`);
+      await this.notify();
+      this.post({ type: 'agentSaved', id: agent.id });
+      if (isNew && needsSecret(agent)) await this.promptSecret(agent.id);
+    } catch (e) {
+      this.post({ type: 'agentError', text: errMsg(e) });
+    }
+  }
+
+  private async deleteAgent(id: string): Promise<void> {
+    const a = this.store.get(id);
+    if (!a) return;
+    const ok = await vscode.window.showWarningMessage(`Remover o agente "${a.name}"? O segredo dele também será apagado.`, { modal: true }, 'Remover');
+    if (ok !== 'Remover') return;
+    this.resetClient(id);
+    this.clients.delete(id);
+    await this.store.remove(id);
+    this.log.info(`agente removido: ${a.name}`);
+    await this.notify();
+  }
+
+  private async promptSecret(id: string): Promise<void> {
+    const a = this.store.get(id);
+    if (!a) return;
+    const isDL = a.kind === 'directline';
+    const value = await vscode.window.showInputBox({
+      title: `${isDL ? 'Segredo do Direct Line' : 'Chave da API'} — ${a.name}`,
+      prompt: isDL
+        ? 'Cole o segredo do canal Web do Copilot Studio (Configurações → Segurança → Segurança da Web). Fica só no cofre do sistema.'
+        : 'Cole a chave da API. Fica só no cofre do sistema.',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (v) => (v.trim().length < 4 ? 'Valor curto demais.' : undefined),
+    });
+    if (!value) return;
+    await this.store.setSecret(id, value.trim());
+    this.resetClient(id);
+    this.log.info(`segredo definido para ${a.name}`);
+    await this.notify();
+    this.post({ type: 'toast', text: `Segredo de "${a.name}" salvo no cofre do sistema.` });
+  }
+
+  private async testAgent(id: string): Promise<void> {
+    const a = this.store.get(id);
+    if (!a) return;
+    this.post({ type: 'agentTest', id, status: 'running' });
+    try {
+      const msg = await this.makeClient(a).testConnection();
+      this.post({ type: 'agentTest', id, status: 'ok', text: msg });
+    } catch (e) {
+      this.post({ type: 'agentTest', id, status: 'fail', text: e instanceof DirectLineError ? e.message : errMsg(e) });
+    }
+  }
+
+  private async pickAgent(title: string, filter: (a: AgentConfig) => boolean): Promise<AgentConfig | undefined> {
+    const list = this.store.list().filter(filter);
+    if (!list.length) {
+      vscode.window.showInformationMessage('Orquestrador: nenhum agente cadastrado. Abra o chat → Agentes → Adicionar.');
+      await vscode.commands.executeCommand('orquestrador.chat.focus');
+      this.showAgents();
+      return undefined;
+    }
+    if (list.length === 1) return list[0];
+    const pick = await vscode.window.showQuickPick(
+      list.map((a) => ({ label: a.name, description: a.kind === 'directline' ? 'Copilot Studio' : `HTTP · ${a.model ?? ''}`, a })),
+      { title },
+    );
+    return pick?.a;
+  }
+
+  // ------------------------------------------------------------ digitação e ações
+
+  private async typeCode(code: string, lang: string, target: 'editor' | 'terminal', execute: boolean, confirmedLabel?: string): Promise<void> {
+    try {
+      if (target === 'terminal') {
+        this.post({ type: 'toast', text: typeIntoTerminal(code, execute) });
+        return;
+      }
+      const now = this.tracker.target();
+      // O usuário confirmou no chat para um destino; se ele mudou, pergunta de novo (diálogo nativo).
+      if (confirmedLabel !== now.label) {
+        const ok = await vscode.window.showInformationMessage(
+          `Digitar ${code.split('\n').length} linha(s) em ${now.label}?`,
+          { modal: true, detail: preview(code) },
+          'Sim, digitar',
+        );
+        if (ok !== 'Sim, digitar') return;
+      }
+      const animate = vscode.workspace.getConfiguration('orquestrador').get<boolean>('typingAnimation', true);
+      this.post({ type: 'toast', text: await typeIntoEditor(this.tracker, code, lang, animate) });
+    } catch (e) {
+      this.post({ type: 'toast', level: 'warn', text: errMsg(e) });
+    }
+  }
+
+  private async openLink(href: string): Promise<void> {
+    let uri: vscode.Uri;
+    try {
+      uri = vscode.Uri.parse(href, true);
+    } catch {
+      return;
+    }
+    if (!['http', 'https', 'mailto'].includes(uri.scheme)) {
+      this.post({ type: 'toast', level: 'warn', text: `Link bloqueado (esquema ${uri.scheme}: não permitido).` });
+      return;
+    }
+    await vscode.env.openExternal(uri);
+  }
+
+  private async pickFiles(): Promise<void> {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      openLabel: 'Anexar',
+      title: 'Anexar arquivos à pergunta',
+      filters: {
+        'Imagens, PDF, documentos e texto': ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'txt', 'md', 'log', 'csv', 'json', 'yaml', 'yml', 'docx', 'xlsx', 'pptx', 'tf', 'ps1', 'sh', 'py'],
+        'Todos os arquivos': ['*'],
+      },
+    });
+    if (uris?.length) await this.readUris(uris);
+  }
+
+  private async readUris(uris: vscode.Uri[]): Promise<void> {
+    const items: Array<IncomingAttachment & { id: string; size: number }> = [];
+    for (const uri of uris) {
+      const name = path.posix.basename(uri.path) || 'arquivo';
+      try {
+        const stat = await vscode.workspace.fs.stat(uri);
+        if (stat.type & vscode.FileType.Directory) {
+          this.post({ type: 'toast', level: 'warn', text: `${name} é uma pasta — anexe arquivos.` });
+          continue;
+        }
+        if (stat.size > MAX_FILE_BYTES) {
+          this.post({ type: 'toast', level: 'warn', text: `${name} tem ${(stat.size / 1048576).toFixed(1)} MB — o limite é 15 MB por arquivo.` });
+          continue;
+        }
+        const data = await vscode.workspace.fs.readFile(uri);
+        items.push({ id: newId(), name, mime: mimeFor(name), size: data.byteLength, data: Buffer.from(data).toString('base64') });
+      } catch (e) {
+        this.post({ type: 'toast', level: 'warn', text: `Não foi possível ler ${name}.` });
+        this.log.warn(`falha ao ler anexo: ${errMsg(e)}`);
+      }
+    }
+    if (items.length) this.post({ type: 'addAttachments', items });
+  }
+
+  // ------------------------------------------------------------ clientes e estado
+
+  private makeClient(a: AgentConfig): AgentClient {
+    const cfg = vscode.workspace.getConfiguration('orquestrador');
+    const timeoutSeconds = Math.max(10, cfg.get<number>('timeoutSeconds', 180));
+    const logger = (ev: string) => this.log.info(`[${a.name}] ${ev}`);
+    const getSecret = async () => this.store.getSecret(a.id);
+    if (a.kind === 'openai') {
+      return new OpenAIClient({
+        url: a.endpoint,
+        auth: a.auth ?? 'bearer',
+        model: a.model,
+        systemPrompt: a.systemPrompt,
+        stream: a.stream !== false,
+        timeoutSeconds,
+        getSecret,
+        logger,
+      });
+    }
+    return new DirectLineClient({
+      endpoint: a.endpoint,
+      userId: a.userId || cfg.get<string>('userId', 'vscode-user') || 'vscode-user',
+      timeoutSeconds,
+      idleSeconds: Math.max(0.2, cfg.get<number>('idleSeconds', 5)),
+      discardGreeting: a.discardGreeting ?? cfg.get<boolean>('discardGreeting', true),
+      getSecret,
+      logger,
+    });
+  }
+
+  private getClient(a: AgentConfig): AgentClient {
+    let c = this.clients.get(a.id);
+    if (!c) {
+      c = this.makeClient(a);
+      this.clients.set(a.id, c);
+    }
+    return c;
+  }
+
+  private resetClient(id: string): void {
+    this.clients.get(id)?.dispose();
+    this.clients.delete(id);
+  }
+
+  private resetAllClients(): void {
+    this.clients.forEach((c) => c.dispose());
+    this.clients.clear();
+  }
+
+  private async add(msg: StoredMessage): Promise<void> {
+    this.messages.push(msg);
+    if (this.messages.length > MAX_HISTORY) this.messages.splice(0, this.messages.length - MAX_HISTORY);
+    this.post({ type: 'append', message: toView(msg) });
+    await this.persist();
+  }
+
+  private persist(): Thenable<void> {
+    return this.ctx.workspaceState.update(HISTORY_KEY, this.messages);
+  }
+
+  private async agentsView() {
+    return Promise.all(
+      this.store.list().map(async (a) => ({ ...a, needsSecret: needsSecret(a), hasSecret: needsSecret(a) ? await this.store.hasSecret(a.id) : true })),
+    );
+  }
+
+  private async postAgents(): Promise<void> {
+    this.post({ type: 'agents', agents: await this.agentsView(), flows: this.store.flows(), selection: this.store.selection() });
+  }
+
+  private async postInit(to?: vscode.Webview): Promise<void> {
+    const restored = this.restoredNoticePending && this.messages.length > 0;
+    this.restoredNoticePending = false;
+    const cfg = vscode.workspace.getConfiguration('orquestrador');
+    const msg = {
+      type: 'init',
+      agents: await this.agentsView(),
+      flows: this.store.flows(),
+      selection: this.store.selection(),
+      busy: this.busy,
+      restored,
+      inPanel: false,
+      target: this.tracker.target(),
+      defaults: { directLineEndpoint: cfg.get<string>('endpoint', 'https://directline.botframework.com/v3/directline') },
+      messages: this.messages.map(toView),
+    };
+    if (to) {
+      void to.postMessage({ ...msg, inPanel: to === this.panel?.webview });
+    } else {
+      for (const w of this.webviews) void w.postMessage({ ...msg, inPanel: w === this.panel?.webview });
+    }
+  }
+
+  private post(msg: unknown): void {
+    for (const w of this.webviews) void w.postMessage(msg);
+  }
+
+  private html(webview: vscode.Webview): string {
+    const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
+    const uri = (f: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, 'media', f));
+    const csp = [
+      "default-src 'none'",
+      `img-src ${webview.cspSource} data: blob:`,
+      `style-src ${webview.cspSource}`,
+      `font-src ${webview.cspSource}`,
+      `script-src 'nonce-${nonce}'`,
+    ].join('; ');
+    return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${uri('chat.css')}">
+<title>Orquestrador</title>
+</head>
+<body>
+<div id="app"></div>
+<script nonce="${nonce}" src="${uri('chat.js')}"></script>
+</body>
+</html>`;
+  }
+}
+
+interface ViewMessage extends StoredMessage {
+  html?: string;
+  specialists?: string[];
+  codeBlocks?: CodeBlock[];
+}
+
+function toView(m: StoredMessage): ViewMessage {
+  if (m.role !== 'bot') return m;
+  const { body, specialists } = extractSpecialists(m.text);
+  const { html, codeBlocks } = renderMarkdown(body);
+  return { ...m, html, specialists, codeBlocks };
+}
+
+function preview(code: string): string {
+  const lines = code.split('\n');
+  const head = lines.slice(0, 8).map((l) => (l.length > 90 ? l.slice(0, 90) + '…' : l));
+  return head.join('\n') + (lines.length > 8 ? `\n… (+${lines.length - 8} linhas)` : '');
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

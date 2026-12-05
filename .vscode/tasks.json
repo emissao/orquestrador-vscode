@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "type": "npm", "script": "compile", "group": { "kind": "build", "isDefault": true }, "problemMatcher": "$esbuild" },
+    { "type": "npm", "script": "watch", "isBackground": true, "problemMatcher": "$esbuild-watch" },
+    { "type": "npm", "script": "test", "group": "test", "problemMatcher": [] },
+    { "label": "Mock Copilot Studio (3978)", "type": "shell", "command": "node test/mock-directline.js", "isBackground": true, "problemMatcher": [] },
+    { "label": "Mock API OpenAI (3979)", "type": "shell", "command": "node test/mock-openai.js", "isBackground": true, "problemMatcher": [] }
+  ]
+}

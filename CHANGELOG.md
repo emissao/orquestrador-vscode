@@ -1,0 +1,26 @@
+# Changelog
+
+## 2.0.0 — 2026-12-05
+
+### Novidades
+- **Vários agentes**: Copilot Studio (Direct Line) e APIs compatíveis com OpenAI (OpenAI, Azure OpenAI, Ollama, LM Studio, gateways).
+- **Modos de resposta**: um agente, **lado a lado** (colunas ou abas) ou **em sequência** (cada agente recebe a resposta do anterior).
+- **Fluxos**: construtor visual por etapas (paralelo dentro da etapa, sequência entre etapas), com instrução por etapa.
+- **App de configuração** (agentes, fluxos, preferências) numa aba do VS Code ou no navegador em `http://127.0.0.1:47615`, com token, checagem de Host/Origin e só conexões locais.
+- **Digitação assistida**: a extensão digita o código no editor ou no terminal depois de um "Sim" no chat; Ctrl+Z desfaz tudo de uma vez.
+- Streaming das respostas das APIs HTTP.
+- Chat também numa aba do editor.
+
+### Mudanças
+- O segredo único da 1.0 é migrado para o agente "Orquestrador".
+- Botão "Inserir no editor" substituído por "Digitar" (com confirmação).
+
+### Correções
+- O mesmo agente em duas etapas de um fluxo não mistura mais as respostas.
+
+## 1.0.0 — 2026-12-05
+- Chat com o agente Orquestrador do Copilot Studio via Direct Line v3 (token, polling com watermark, reconexão após 401/403/404, renovação de token, cancelamento).
+- Markdown com tabelas e highlight, badges de especialistas, tempo de resposta.
+- Copiar bloco / todo o código / resposta, inserir no editor.
+- Colar print, arrastar arquivos, anexar arquivo/seleção do editor (15 MB por arquivo).
+- Segredo só no SecretStorage; CSP estrita no webview.
