@@ -35,6 +35,8 @@
     down: svg('<path d="M8 2.5v10M4.5 9 8 12.5 11.5 9"/>'),
     globe: svg('<circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 2.2 2 10.2 0 12.4M8 1.8c-2 2.2-2 10.2 0 12.4"/>'),
     expand: svg('<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>'),
+    save: svg('<path d="M2.5 3.5a1 1 0 0 1 1-1h7.5l2.5 2.5v8a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M5 2.5v3h5v-3M5 13.5v-4h6v4"/>'),
+    open: svg('<path d="M9.5 2.5h4v4M13.5 2.5 8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>'),
     warn: svg('<path d="M8 1.8 15 14H1z"/><path d="M8 6.5v3.5M8 12v.01"/>'),
   };
 
@@ -435,6 +437,7 @@
       const md = h('div', 'md');
       md.innerHTML = m.html || ''; // gerado no host por markdown-it (html:false)
       body.appendChild(md);
+      if ((m.files || []).length) body.appendChild(renderFiles(m));
       const badges = slot.querySelector('.badges');
       badges.textContent = '';
       for (const s of m.specialists || []) {
@@ -476,6 +479,52 @@
       body.appendChild(n);
       if (slot.dataset.status === 'waiting') updateSlotStatus(slot, 'skipped');
     }
+  }
+
+  /** Arquivos enviados pelo agente: lista com Abrir/Salvar e "Salvar todos". */
+  function renderFiles(m) {
+    const files = m.files || [];
+    const box = h('div', 'bot-files');
+    box.dataset.messageId = m.id;
+    const ok = files.filter((f) => f.saved).length;
+    const head = h('div', 'bot-files-head');
+    head.innerHTML = ICON.clip;
+    head.appendChild(h('span', 'bot-files-title', files.length === 1 ? '1 arquivo anexado' : `${files.length} arquivos anexados`));
+    if (ok > 1) {
+      const all = withIcon('button', 'btn small secondary', ICON.save, 'Salvar todos');
+      all.dataset.action = 'save-all-files';
+      all.title = 'Escolher uma pasta e salvar todos os arquivos';
+      head.appendChild(all);
+    }
+    box.appendChild(head);
+    files.forEach((f, i) => {
+      const row = h('div', `bot-file${f.saved ? '' : ' missing'}`);
+      row.dataset.index = String(i);
+      const isImg = /^image\//.test(f.mime);
+      const name = withIcon('button', 'bot-file-name', isImg ? ICON.image : /^text\/|json|xml|yaml/.test(f.mime) ? ICON.fileCode : ICON.file, f.name);
+      name.dataset.action = 'open-file';
+      name.title = f.saved ? `Abrir ${f.name} no editor` : f.url ? `Abrir o link de ${f.name}` : f.error || 'Indisponível';
+      if (!f.saved && !f.url) name.disabled = true;
+      row.appendChild(name);
+      row.appendChild(h('span', 'chip-extra', f.saved ? fmtSize(f.size || 0) : f.error || 'indisponível'));
+      const acts = h('span', 'bot-file-actions');
+      if (f.saved) {
+        const o = withIcon('button', 'link-btn', ICON.open, 'Abrir');
+        o.dataset.action = 'open-file';
+        const s = withIcon('button', 'link-btn', ICON.save, 'Salvar');
+        s.dataset.action = 'save-file';
+        s.title = `Salvar ${f.name} como…`;
+        acts.appendChild(o);
+        acts.appendChild(s);
+      } else if (f.url) {
+        const o = withIcon('button', 'link-btn', ICON.globe, 'Abrir link');
+        o.dataset.action = 'open-file';
+        acts.appendChild(o);
+      }
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+    return box;
   }
 
   function answerActions(m) {
@@ -532,6 +581,7 @@
     const md = h('div', 'md');
     md.innerHTML = m.html || '';
     slot.querySelector('.slot-body').appendChild(md);
+    if ((m.files || []).length) slot.querySelector('.slot-body').appendChild(renderFiles(m));
     slot.querySelector('.slot-wait').hidden = true;
     const st = slot.querySelector('.slot-status');
     st.innerHTML = ICON.clock;
@@ -946,6 +996,18 @@
     }
     if (action === 'dismiss-ask') {
       b.closest('.ask').remove();
+      return;
+    }
+    if (action === 'open-file' || action === 'save-file' || action === 'save-all-files') {
+      const box = b.closest('.bot-files');
+      if (!box) return;
+      const messageId = box.dataset.messageId;
+      if (action === 'save-all-files') {
+        post({ type: 'saveAllBotFiles', messageId });
+      } else {
+        const index = Number(b.closest('.bot-file').dataset.index);
+        post({ type: action === 'open-file' ? 'openBotFile' : 'saveBotFile', messageId, index });
+      }
       return;
     }
     const data = dataFor(b);

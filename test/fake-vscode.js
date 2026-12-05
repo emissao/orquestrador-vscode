@@ -1,6 +1,7 @@
 'use strict';
 // Implementação mínima da API `vscode` usada pela extensão, para testes fora do VS Code.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 class Uri {
@@ -112,7 +113,7 @@ class FakeEditor {
   revealRange() {}
 }
 
-const calls = { clipboard: [], openExternal: [], opened: [], info: [], warn: [], commands: [], terminal: [], inputBox: [], panels: [] };
+const calls = { clipboard: [], openExternal: [], opened: [], info: [], warn: [], commands: [], commandArgs: [], terminal: [], inputBox: [], panels: [], dialogs: [] };
 const config = {};
 const inputQueue = [];
 const warnAnswers = [];
@@ -149,7 +150,8 @@ const api = {
     showWarningMessage: async (m) => (calls.warn.push(m), warnAnswers.shift()),
     showInputBox: async (o) => (calls.inputBox.push(o.title), inputQueue.shift()),
     showQuickPick: async (items) => items[0],
-    showOpenDialog: async () => api.__nextOpenDialog,
+    showOpenDialog: async (o) => (calls.dialogs.push(o), api.__nextOpenDialog),
+    showSaveDialog: async (o) => (calls.dialogs.push(o), api.__nextSaveDialog),
     showTextDocument: async (doc) => {
       let ed = api.window.visibleTextEditors.find((e) => e.document === doc);
       if (!ed) {
@@ -176,9 +178,10 @@ const api = {
     clipboard: { writeText: async (t) => calls.clipboard.push(t) },
     openExternal: async (u) => calls.openExternal.push(u.toString()),
   },
-  commands: { executeCommand: async (c) => calls.commands.push(c) },
+  commands: { executeCommand: async (c, ...args) => (calls.commands.push(c), calls.commandArgs.push([c, ...args])) },
   languages: { getLanguages: async () => ['plaintext', 'terraform', 'powershell', 'shellscript', 'json'] },
   workspace: {
+    workspaceFolders: undefined,
     getConfiguration: () => ({
       get: (k, d) => (k in config ? config[k] : d),
       update: async (k, v) => (config[k] = v),
@@ -193,6 +196,12 @@ const api = {
         return { size: st.size, type: st.isDirectory() ? 2 : 1 };
       },
       readFile: async (u) => new Uint8Array(fs.readFileSync(u.fsPath)),
+      writeFile: async (u, data) => {
+        fs.mkdirSync(path.dirname(u.fsPath), { recursive: true });
+        fs.writeFileSync(u.fsPath, data);
+      },
+      createDirectory: async (u) => void fs.mkdirSync(u.fsPath, { recursive: true }),
+      delete: async (u, o = {}) => fs.rmSync(u.fsPath, { recursive: !!o.recursive, force: false }),
     },
   },
 };
@@ -209,6 +218,7 @@ function makeContext(secretsInit = {}, wsStore = new Map(), globalStore = new Ma
   const secrets = new Map(Object.entries(secretsInit));
   return {
     extensionUri: Uri.file(path.join(__dirname, '..')),
+    globalStorageUri: Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), 'orq-global-'))),
     secrets: { get: async (k) => secrets.get(k), store: async (k, v) => secrets.set(k, v), delete: async (k) => secrets.delete(k), _map: secrets },
     workspaceState: memento(wsStore),
     globalState: memento(globalStore),

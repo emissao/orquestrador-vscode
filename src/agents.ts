@@ -2,7 +2,7 @@
  * Cadastro de agentes: configuração (sem segredo) em globalState, segredos no SecretStorage.
  * Usa só interfaces mínimas (Memento/SecretStorage) para poder ser testado fora do VS Code.
  */
-import type { BotMessage, DirectLineAttachment, SendCallbacks as DLCallbacks } from './directline';
+import type { BotFile, BotMessage, DirectLineAttachment, SendCallbacks as DLCallbacks } from './directline';
 
 export type AgentKind = 'directline' | 'openai';
 export type AuthMode = 'bearer' | 'api-key' | 'none';
@@ -54,6 +54,8 @@ export interface SendCallbacks extends DLCallbacks {
 export interface AgentResult {
   text: string;
   messages: BotMessage[];
+  /** Arquivos enviados pelo agente (só Direct Line por enquanto). */
+  files?: BotFile[];
   elapsedMs: number;
   reconnected: boolean;
   endedBy: 'idle' | 'endOfConversation' | 'timeout' | 'complete';

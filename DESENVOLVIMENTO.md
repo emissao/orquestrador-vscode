@@ -34,7 +34,7 @@ Também dá para rodar pelo VS Code: *Terminal → Run Task → Dev: tudo num te
 
 Os servidores falsos também rodam sozinhos: `node test/mock-directline.js` e `node test/mock-openai.js`.
 
-Comandos que o Copilot Studio falso entende na mensagem: `[lento]` (3 s), `[401]` (força reconexão), `[multi]` (2 mensagens), `[fim]` (endOfConversation), `[nada]` (nunca responde).
+Comandos que o Copilot Studio falso entende na mensagem: `[lento]` (3 s), `[401]` (força reconexão), `[multi]` (2 mensagens), `[fim]` (endOfConversation), `[nada]` (nunca responde), `[arquivos]` (resposta com 6 arquivos anexados em formatos diferentes, um deles com link quebrado).
 
 ## Arquitetura
 

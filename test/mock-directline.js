@@ -10,6 +10,8 @@
  *   [lento]  responde só depois de 3 s     [nada]  nunca responde
  *   [multi]  responde em 2 mensagens        [fim]   resposta + endOfConversation
  *   [401]    a próxima chamada da conversa devolve 401 (força reconexão)
+ *   [arquivos] resposta com anexos de arquivo: contentUrl do próprio Direct Line (exige token),
+ *              data: URL, texto inline, link externo (sem token), link quebrado (404) e um cartão
  */
 'use strict';
 const http = require('node:http');
@@ -17,6 +19,12 @@ const crypto = require('node:crypto');
 
 const SECRET = 'test-secret';
 const PREFIX = '/v3/directline';
+
+const FILES = {
+  'main.tf': 'resource "azurerm_resource_group" "rg" {\n  name     = "rg-pagamentos-dev"\n  location = "eastus2"\n}\n',
+  'README.md': '# Stack de pagamentos\n\nRode `terraform init` antes.\n',
+};
+const FILES_TEXT = 'Os 6 arquivos estão anexados: `main.tf`, `README.md`, `versions.tf`, `terraform.tfvars.example`, `outputs.tf` e `faltando.tf`.';
 
 const REPLY = [
   '## Plano para o Storage Account',
@@ -126,7 +134,25 @@ function start(options = {}) {
     if (files && files.length) {
       reply = `Recebi ${files.length} arquivo(s): ${files.map((f) => `${f.filename} (${f.contentType}, ${f.size} bytes)`).join('; ')}\n\n${REPLY}`;
     }
-    if (text.includes('[multi]')) {
+    if (text.includes('[arquivos]')) {
+      const base = `http://127.0.0.1:${server.address().port}${PREFIX}`;
+      later(delay, () =>
+        push(conv, {
+          type: 'message',
+          from: bot,
+          text: FILES_TEXT,
+          attachments: [
+            { contentType: 'text/plain', contentUrl: `${base}/attachments/main.tf`, name: 'main.tf' },
+            { contentType: 'text/markdown', contentUrl: `${base}/attachments/README.md`, name: 'README.md' },
+            { contentType: 'application/octet-stream', contentUrl: `data:application/octet-stream;base64,${Buffer.from('terraform {\n  required_version = "~> 1.17.3"\n}\n').toString('base64')}`, name: 'versions.tf' },
+            { contentType: 'application/octet-stream', content: 'ambiente = "dev"\n', name: 'terraform.tfvars.example' },
+            { contentType: 'text/plain', contentUrl: `http://localhost:${server.address().port}/public/outputs.tf`, name: 'outputs.tf' },
+            { contentType: 'text/plain', contentUrl: `${base}/attachments/nao-existe`, name: 'faltando.tf' },
+            { contentType: 'application/vnd.microsoft.card.adaptive', content: { type: 'AdaptiveCard', body: [{ type: 'TextBlock', text: 'Resumo no cartão' }] } },
+          ],
+        }),
+      );
+    } else if (text.includes('[multi]')) {
       later(delay, () => push(conv, { type: 'message', from: bot, text: 'Primeira parte: analisando…' }));
       later(delay * 2, () => push(conv, { type: 'message', from: bot, text: reply }));
     } else {
@@ -169,6 +195,20 @@ function start(options = {}) {
         return send(res, 200, { conversationId: conv, token, expires_in: opts.expiresIn });
       }
       if (auth === SECRET) return send(res, 403, { error: { message: 'use o token, não o segredo' } });
+
+      // Arquivos dos anexos: os do Direct Line exigem um token válido; o "público" não.
+      const fileMatch = /^\/attachments\/(.+)$/.exec(path);
+      if (req.method === 'GET' && fileMatch) {
+        if (!state.tokens.has(auth)) return send(res, 401, {});
+        const body = FILES[decodeURIComponent(fileMatch[1])];
+        if (body === undefined) return send(res, 404, {});
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        return res.end(body);
+      }
+      if (req.method === 'GET' && url.pathname === '/public/outputs.tf') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        return res.end('output "rg_id" { value = azurerm_resource_group.rg.id }\n');
+      }
 
       if (req.method === 'POST' && path === '/conversations') {
         const id = state.tokens.get(auth);
@@ -266,7 +306,7 @@ function start(options = {}) {
   });
 }
 
-module.exports = { start, SECRET, REPLY };
+module.exports = { start, SECRET, REPLY, FILES, FILES_TEXT };
 
 if (require.main === module) {
   const port = Number(process.argv[2] || 3978);

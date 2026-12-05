@@ -1,5 +1,13 @@
 # Changelog
 
+## Não lançado
+
+### Novidades
+- **Arquivos enviados pelo agente**: quando o Copilot Studio responde com anexos (por exemplo `main.tf`, `README.md`), eles aparecem abaixo da resposta com **Abrir** (no editor), **Salvar** e **Salvar todos** (escolhe a pasta e pergunta antes de substituir). Antes eram descartados.
+- Aceita `contentUrl` do Direct Line (baixado com o token da conversa), `data:` URLs, conteúdo de texto inline e links externos (baixados sem credencial). Se o download falhar, o arquivo aparece com o motivo e um botão para abrir o link.
+- Em sequência e em fluxos, os arquivos de uma etapa seguem anexados para a próxima. Agentes HTTP recebem só os de texto e imagem; os outros são listados no texto.
+- Os arquivos ficam no armazenamento da extensão (limite de 15 MB cada) e são apagados em **Nova conversa** ou quando saem do histórico.
+
 ## 2.0.2 — 2026-12-05
 
 ### Correções

@@ -188,6 +188,11 @@ export class OpenAIClient implements AgentClient {
   }
 }
 
+/** O agente HTTP aceita este tipo como anexo (imagem ou texto)? */
+export function acceptsAttachment(mime: string): boolean {
+  return IMAGE_MIME.test(mime) || TEXT_MIME.test(mime);
+}
+
 function buildContent(text: string, attachments: DirectLineAttachment[]): string | Part[] {
   let body = text;
   const images: Part[] = [];

@@ -111,6 +111,54 @@ test('upload multipart: parte activity + um file por arquivo', async () => {
   client.dispose();
 });
 
+test('arquivos do agente: contentUrl com token, data:, inline, link externo sem token, falha e cartão', async () => {
+  const { client, logs } = makeClient(server);
+  const r = await client.send('Gere a stack [arquivos]', []);
+  assert.match(r.text, /Os 6 arquivos estão anexados/);
+  assert.match(r.text, /Resumo no cartão/, 'cartão continua virando texto');
+  const byName = Object.fromEntries(r.files.map((f) => [f.name, f]));
+  assert.deepEqual(r.files.map((f) => f.name), ['main.tf', 'README.md', 'versions.tf', 'terraform.tfvars.example', 'outputs.tf', 'faltando.tf']);
+  const dec = (f) => new TextDecoder().decode(f.data);
+  assert.equal(dec(byName['main.tf']), mock.FILES['main.tf']);
+  assert.equal(byName['README.md'].mime, 'text/markdown');
+  assert.match(dec(byName['versions.tf']), /required_version/);
+  assert.equal(dec(byName['terraform.tfvars.example']), 'ambiente = "dev"\n');
+  assert.match(dec(byName['outputs.tf']), /output "rg_id"/);
+  assert.equal(byName['faltando.tf'].data, undefined);
+  assert.match(byName['faltando.tf'].error, /404/);
+  assert.ok(byName['faltando.tf'].url, 'mantém o link para abrir fora');
+  assert.deepEqual(r.messages[0].files.length, 6);
+  // Token só para o próprio Direct Line; o host externo (localhost ≠ 127.0.0.1) não recebe credencial.
+  const fileReqs = server.state.requests.filter((q) => q.path.startsWith('/attachments/'));
+  assert.ok(fileReqs.length >= 2 && fileReqs.every((q) => q.auth.startsWith('tok-')));
+  const pub = server.state.requests.filter((q) => q.path === '/public/outputs.tf');
+  assert.equal(pub.length, 1);
+  assert.equal(pub[0].auth, '');
+  assert.ok(logs.some((l) => /6 arquivo\(s\), 5 baixado\(s\)/.test(l)));
+  assert.ok(!logs.join('\n').includes('azurerm'), 'log sem conteúdo dos arquivos');
+  client.dispose();
+});
+
+test('arquivos do agente: nomes saneados e únicos', () => {
+  const { messageFiles, sanitizeFileName } = require('../out/directline.js');
+  const refs = messageFiles({
+    type: 'message',
+    attachments: [
+      { contentType: 'text/plain', content: 'a', name: '../../etc/passwd' },
+      { contentType: 'text/plain', content: 'b', name: 'main.tf' },
+      { contentType: 'text/plain', content: 'c', name: 'MAIN.tf' },
+      { contentType: 'text/markdown', content: 'd' },
+      { contentType: 'application/vnd.microsoft.card.hero', content: { title: 'x' } },
+      { contentType: 'application/vnd.microsoft.teams.file.download.info', name: 'r.xlsx', content: { downloadUrl: 'https://x.sharepoint.com/r.xlsx' } },
+    ],
+  });
+  assert.deepEqual(refs.map((r) => r.name), ['passwd.txt', 'main.tf', 'MAIN (2).tf', 'arquivo-4.md', 'r.xlsx']);
+  assert.equal(refs[4].url, 'https://x.sharepoint.com/r.xlsx');
+  assert.equal(sanitizeFileName('a<b>:c?.txt'), 'a_b__c_.txt');
+  assert.equal(sanitizeFileName('CON.txt'), '_CON.txt');
+  assert.equal(sanitizeFileName('..'), 'arquivo');
+});
+
 test('401 no meio da conversa: reabre (novo token) e reenvia uma vez', async () => {
   const { client } = makeClient(server);
   await client.connect();

@@ -27,10 +27,23 @@ export interface DirectLineAttachment {
   data: Uint8Array;
 }
 
+/** Arquivo enviado pelo agente (anexo da activity). */
+export interface BotFile {
+  name: string;
+  mime: string;
+  /** Conteúdo baixado; ausente se o download falhou ou passou do limite. */
+  data?: Uint8Array;
+  /** Link original (http/https), quando houver: fallback se `data` faltar. */
+  url?: string;
+  /** Motivo de não ter `data` (para mostrar ao usuário). */
+  error?: string;
+}
+
 export interface BotMessage {
   id?: string;
   text: string;
   timestamp?: string;
+  files?: BotFile[];
 }
 
 export interface SendCallbacks {
@@ -45,6 +58,8 @@ export interface SendCallbacks {
 export interface SendResult {
   text: string;
   messages: BotMessage[];
+  /** Todos os arquivos das mensagens, na ordem em que chegaram. */
+  files: BotFile[];
   elapsedMs: number;
   reconnected: boolean;
   endedBy: 'idle' | 'endOfConversation' | 'timeout';
@@ -72,10 +87,12 @@ interface Activity {
   timestamp?: string;
   from?: { id?: string; name?: string };
   text?: string;
-  attachments?: Array<{ contentType?: string; content?: unknown; name?: string }>;
+  attachments?: Array<{ contentType?: string; content?: unknown; contentUrl?: string; name?: string }>;
 }
 
 const RECONNECT_STATUSES = new Set([401, 403, 404]);
+/** Limite por arquivo recebido do agente (o mesmo dos anexos enviados). */
+export const MAX_BOT_FILE_BYTES = 15 * 1024 * 1024;
 
 export class DirectLineClient {
   private token?: string;
@@ -216,7 +233,7 @@ export class DirectLineClient {
     const poll = this.opts.pollIntervalMs ?? 1500;
     const messages: BotMessage[] = [];
     let lastAt = 0;
-    const partial = () => messages.map((m) => m.text).join('\n\n');
+    const partial = () => joinText(messages);
 
     for (;;) {
       if (signal?.aborted) throw new DirectLineError('Resposta cancelada', 'aborted', undefined, partial());
@@ -234,8 +251,10 @@ export class DirectLineClient {
           if (messages.length) lastAt = Date.now();
         } else if (a.type === 'message') {
           const t = messageText(a);
-          if (t) {
+          const refs = messageFiles(a);
+          if (t || refs.length) {
             const m: BotMessage = { id: a.id, text: t, timestamp: a.timestamp };
+            if (refs.length) m.files = await this.downloadFiles(refs, signal);
             messages.push(m);
             lastAt = Date.now();
             cb.onMessage?.(m);
@@ -260,7 +279,86 @@ export class DirectLineClient {
   private done(messages: BotMessage[], started: number, endedBy: SendResult['endedBy']) {
     const elapsedMs = Date.now() - started;
     this.log(`resposta concluída: ${messages.length} mensagem(ns), ${elapsedMs} ms, fim por ${endedBy}`);
-    return { text: messages.map((m) => m.text).join('\n\n'), messages, elapsedMs, endedBy };
+    return { text: joinText(messages), messages, files: messages.flatMap((m) => m.files ?? []), elapsedMs, endedBy };
+  }
+
+  /**
+   * Baixa os arquivos de uma mensagem. O token só vai para o próprio Direct Line
+   * (mesma origem do endpoint ou *.botframework.com); outros hosts recebem GET sem credencial.
+   * Falha num arquivo não derruba a resposta: ele fica só com o link e o motivo.
+   */
+  private async downloadFiles(refs: FileRef[], signal?: AbortSignal): Promise<BotFile[]> {
+    const out: BotFile[] = [];
+    for (const r of refs) {
+      const f: BotFile = { name: r.name, mime: r.mime };
+      try {
+        if (r.inline !== undefined) {
+          f.data = r.inline;
+        } else if (r.url?.startsWith('data:')) {
+          const d = decodeDataUrl(r.url);
+          if (!d) throw new Error('data: URL inválida');
+          f.data = d.data;
+          if (f.mime === 'application/octet-stream' && d.mime) f.mime = d.mime;
+        } else if (r.url) {
+          f.url = r.url;
+          f.data = await this.fetchFile(r.url, signal);
+        }
+        if (f.data && f.data.byteLength > MAX_BOT_FILE_BYTES) {
+          f.data = undefined;
+          f.error = 'passa do limite de 15 MB';
+        }
+      } catch (e) {
+        if (signal?.aborted) throw new DirectLineError('Resposta cancelada', 'aborted');
+        f.data = undefined;
+        f.error = e instanceof Error ? e.message : 'falha no download';
+        this.log(`anexo do agente não baixado (${f.error})`);
+      }
+      out.push(f);
+    }
+    const ok = out.filter((f) => f.data).length;
+    this.log(`agente enviou ${out.length} arquivo(s), ${ok} baixado(s)`);
+    return out;
+  }
+
+  private async fetchFile(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new Error('link inválido');
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error(`esquema ${u.protocol} não suportado`);
+    const headers: Record<string, string> = {};
+    if (this.token && this.trustsHost(u)) headers.Authorization = `Bearer ${this.token}`;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(u.toString(), { headers, signal });
+    } catch {
+      if (signal?.aborted) throw new DirectLineError('Resposta cancelada', 'aborted');
+      throw new Error('falha de rede no download');
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error(`download respondeu HTTP ${res.status}`);
+    }
+    const len = Number(res.headers.get('content-length') ?? 0);
+    if (len > MAX_BOT_FILE_BYTES) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error('passa do limite de 15 MB');
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Hosts que podem receber o token: a origem do endpoint e o domínio do Bot Framework (HTTPS). */
+  private trustsHost(u: URL): boolean {
+    let base: URL;
+    try {
+      base = new URL(this.base);
+    } catch {
+      return false;
+    }
+    if (u.origin === base.origin) return true;
+    return u.protocol === 'https:' && (u.hostname === 'botframework.com' || u.hostname.endsWith('.botframework.com'));
   }
 
   private async fetchActivities(signal?: AbortSignal): Promise<Activity[]> {
@@ -387,6 +485,100 @@ export function messageText(a: Activity): string {
     }
   }
   return parts.join('\n\n');
+}
+
+interface FileRef {
+  name: string;
+  mime: string;
+  url?: string;
+  inline?: Uint8Array;
+}
+
+const EXT_BY_MIME: Record<string, string> = {
+  'text/plain': '.txt', 'text/markdown': '.md', 'text/csv': '.csv', 'text/html': '.html', 'application/json': '.json',
+  'application/xml': '.xml', 'text/yaml': '.yaml', 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg',
+  'image/gif': '.gif', 'image/webp': '.webp', 'application/zip': '.zip',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+};
+
+/**
+ * Anexos de arquivo de uma activity (tudo que não é cartão): `contentUrl` (http/https/data:),
+ * conteúdo inline em texto, ou o formato do Teams (`file.download.info` com `downloadUrl`).
+ */
+export function messageFiles(a: Activity): FileRef[] {
+  const out: FileRef[] = [];
+  const used = new Set<string>();
+  for (const att of a.attachments ?? []) {
+    const ct = (att.contentType || '').toLowerCase();
+    let url: string | undefined;
+    let inline: Uint8Array | undefined;
+    let mime = ct || 'application/octet-stream';
+    if (ct === 'application/vnd.microsoft.teams.file.download.info') {
+      const c = att.content as { downloadUrl?: string; fileType?: string } | undefined;
+      url = c?.downloadUrl;
+      mime = 'application/octet-stream';
+    } else if (ct.startsWith('application/vnd.microsoft.')) {
+      continue; // cartões: viram texto em messageText
+    } else if (typeof att.contentUrl === 'string' && att.contentUrl) {
+      url = att.contentUrl;
+    } else if (typeof att.content === 'string') {
+      inline = new TextEncoder().encode(att.content);
+    } else {
+      continue;
+    }
+    if (!url && !inline) continue;
+    let name = (att.name || '').split(/[\\/]/).pop()?.trim() || '';
+    if (!name && url && !url.startsWith('data:')) {
+      try {
+        name = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
+      } catch {
+        name = '';
+      }
+    }
+    if (!name || !/\.[\w-]{1,10}$/.test(name)) name = (name || `arquivo-${out.length + 1}`) + (EXT_BY_MIME[mime.split(';')[0]] ?? '');
+    name = uniqueName(sanitizeFileName(name), used);
+    out.push({ name, mime: mime.split(';')[0].trim() || 'application/octet-stream', url, inline });
+  }
+  return out;
+}
+
+/** Nome seguro para gravar em disco (sem caminho, sem caracteres proibidos no Windows). */
+export function sanitizeFileName(name: string): string {
+  let n = name.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^\s+|[.\s]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n)) n = '_' + n;
+  if (n.length > 120) {
+    const ext = /\.[^.]{1,10}$/.exec(n)?.[0] ?? '';
+    n = n.slice(0, 120 - ext.length) + ext;
+  }
+  return n || 'arquivo';
+}
+
+function uniqueName(name: string, used: Set<string>): string {
+  let n = name;
+  for (let i = 2; used.has(n.toLowerCase()); i++) {
+    const dot = name.lastIndexOf('.');
+    n = dot > 0 ? `${name.slice(0, dot)} (${i})${name.slice(dot)}` : `${name} (${i})`;
+  }
+  used.add(n.toLowerCase());
+  return n;
+}
+
+function decodeDataUrl(url: string): { mime: string; data: Uint8Array } | undefined {
+  const m = /^data:([^,]*?),(.*)$/s.exec(url);
+  if (!m) return undefined;
+  const meta = m[1].split(';');
+  const b64 = meta.includes('base64');
+  const data = b64 ? new Uint8Array(Buffer.from(m[2], 'base64')) : new TextEncoder().encode(decodeURIComponent(m[2]));
+  return { mime: meta[0] || '', data };
+}
+
+function joinText(messages: BotMessage[]): string {
+  return messages
+    .map((m) => m.text)
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function collectCardText(node: unknown, out: string[]): void {

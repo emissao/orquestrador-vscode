@@ -322,6 +322,74 @@ test('anexar do disco e limite de 15 MB', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('arquivos do agente: aparecem na resposta, abrem, salvam e são apagados na nova conversa', async () => {
+  const { v, p, ctx } = await setup([DL()]);
+  ask(v, 'Gere a stack [arquivos]');
+  await idle(v);
+  const [bot] = bots(v);
+  assert.match(bot.html, /Os 6 arquivos estão anexados/);
+  assert.equal(bot.files.length, 6);
+  const saved = bot.files.filter((f) => f.saved);
+  assert.equal(saved.length, 5);
+  const ex = bot.files.find((f) => f.name === 'terraform.tfvars.example');
+  assert.equal(ex.mime, 'text/plain', 'sem tipo informado e conteúdo UTF-8: texto');
+  assert.equal(bot.files.find((f) => f.name === 'versions.tf').mime, 'text/plain');
+  const missing = bot.files.find((f) => f.name === 'faltando.tf');
+  assert.equal(missing.saved, false);
+  assert.match(missing.error, /404/);
+  const dir = path.join(ctx.globalStorageUri.fsPath, 'bot-files', bot.id);
+  assert.equal(fs.readFileSync(path.join(dir, 'main.tf'), 'utf8'), dl.FILES['main.tf']);
+  // O histórico guarda só os metadados, não o conteúdo.
+  assert.ok(!ctx.workspaceState._store.get('orquestrador.history.v1').includes('azurerm_resource_group'));
+
+  // Abrir: arquivo gravado no editor; falhou → abre o link.
+  await v.send({ type: 'openBotFile', messageId: bot.id, index: 0 });
+  const [cmd, uri] = vscode.__calls.commandArgs.at(-1);
+  assert.equal(cmd, 'vscode.open');
+  assert.equal(uri.fsPath, path.join(dir, 'main.tf'));
+  await v.send({ type: 'openBotFile', messageId: bot.id, index: bot.files.indexOf(missing) });
+  assert.match(vscode.__calls.openExternal.at(-1), /attachments\/nao-existe$/);
+
+  // Salvar um.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-out-'));
+  vscode.__nextSaveDialog = vscode.Uri.file(path.join(out, 'meu-main.tf'));
+  await v.send({ type: 'saveBotFile', messageId: bot.id, index: 0 });
+  assert.equal(fs.readFileSync(path.join(out, 'meu-main.tf'), 'utf8'), dl.FILES['main.tf']);
+
+  // Salvar todos, com conflito: mantém o existente.
+  fs.writeFileSync(path.join(out, 'README.md'), 'meu readme');
+  vscode.__nextOpenDialog = [vscode.Uri.file(out)];
+  vscode.__warnAnswers.push('Manter os existentes');
+  const toast = v.waitFor((m) => m.type === 'toast' && /salvo\(s\)/.test(m.text));
+  await v.send({ type: 'saveAllBotFiles', messageId: bot.id });
+  assert.match((await toast).text, /4 arquivo\(s\) salvo\(s\).*1 mantido/);
+  assert.equal(fs.readFileSync(path.join(out, 'README.md'), 'utf8'), 'meu readme');
+  assert.ok(fs.existsSync(path.join(out, 'terraform.tfvars.example')));
+  assert.ok(!fs.existsSync(path.join(out, 'faltando.tf')));
+
+  await p.newChat();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!fs.existsSync(dir), 'nova conversa apaga os arquivos');
+  fs.rmSync(out, { recursive: true, force: true });
+});
+
+test('em sequência: arquivos da primeira resposta seguem anexados para a próxima etapa', async () => {
+  const { v } = await setup([DL('Gerador'), DL('Revisor'), GPT('Final')], {
+    select: (ids) => ({ ids: [ids.Gerador, ids.Revisor, ids.Final], mode: 'chain' }),
+  });
+  const uploads = dlServer.state.uploads.length;
+  ask(v, 'Gere a stack [arquivos]');
+  await idle(v);
+  const up = dlServer.state.uploads.slice(uploads);
+  assert.equal(up.length, 1, 'o Revisor recebeu os arquivos por upload');
+  assert.deepEqual(up[0].files.map((f) => f.filename).sort(), ['README.md', 'main.tf', 'outputs.tf', 'terraform.tfvars.example', 'versions.tf']);
+  assert.match(up[0].activity.text, /Arquivos da resposta, anexados: main\.tf, README\.md/);
+  // O agente HTTP recebe os arquivos de texto inline.
+  const last = oaServer.state.bodies.at(-1).messages.at(-1).content;
+  assert.match(String(last), /Arquivo anexado `main\.tf`/);
+  assert.equal(bots(v).length, 3);
+});
+
 test('log do host sem segredo, chave nem conteúdo', () => {
   const all = vscode.log.lines.join('\n');
   assert.ok(vscode.log.lines.length > 10);

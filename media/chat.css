@@ -49,7 +49,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
 .btn.ghost { background: transparent; border-color: var(--border); }
 .btn.ghost:hover { background: var(--hover); }
 .btn.small { padding: 3px 9px; font-size: 0.9em; }
-:is(.btn, .icon-btn, .send-btn, .link-btn, .code-btn, .target, .seg-btn, .tab):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+:is(.btn, .icon-btn, .send-btn, .link-btn, .code-btn, .target, .seg-btn, .tab, .bot-file-name):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 5px;
   border: none; background: transparent; color: var(--muted); cursor: pointer;
@@ -193,6 +193,32 @@ kbd {
 .slot-note { display: flex; align-items: center; gap: 6px; font-size: 0.86em; color: var(--muted); margin: 4px 0; }
 .md.partial > :last-child::after { content: '▍'; margin-left: 1px; color: var(--accent); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
+
+/* ---- arquivos enviados pelo agente */
+.bot-files {
+  margin: 8px 0 6px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  background: color-mix(in srgb, var(--code-bg) 60%, transparent);
+}
+.bot-files-head {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 0.86em; color: var(--muted);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.bot-files-title { flex: 1; min-width: 0; font-weight: 600; }
+.bot-file { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 6px; min-width: 0; }
+.bot-file + .bot-file { border-top: 1px solid color-mix(in srgb, var(--border) 35%, transparent); }
+.bot-file:hover { background: var(--hover); }
+.bot-file-name {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; padding: 2px 2px; border: none; background: transparent;
+  color: var(--vscode-textLink-foreground); font: inherit; font-family: var(--vscode-editor-font-family); font-size: 0.92em; cursor: pointer; text-align: left;
+}
+.bot-file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-file-name:hover span { text-decoration: underline; }
+.bot-file-name:disabled { color: var(--muted); cursor: default; }
+.bot-file-name:disabled span { text-decoration: none; }
+.bot-file .chip-extra { flex: 1; min-width: 0; font-size: 0.82em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-file.missing .chip-extra { color: var(--vscode-editorWarning-foreground, var(--muted)); }
+.bot-file-actions { display: inline-flex; flex: none; opacity: 0.85; }
+.bot-file:hover .bot-file-actions, .bot-file:focus-within .bot-file-actions { opacity: 1; }
 
 .msg-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding-top: 4px; margin: 0 -4px; }
 .tag {
