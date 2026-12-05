@@ -17,7 +17,7 @@ Converse com seus agentes de IA **sem sair do VS Code**: o Orquestrador do **Cop
 ## Passo 1 — Baixar a extensão
 
 1. Abra a página de versões: **[Releases → última versão](../../releases/latest)**
-2. Na parte **Assets**, clique no arquivo que termina em **`.vsix`** (ex.: `orquestrador-copilot-2.0.0.vsix`).
+2. Na parte **Assets**, clique no arquivo que termina em **`.vsix`** (ex.: `orquestrador-copilot-2.1.0.vsix`).
 3. O arquivo vai para a sua pasta **Downloads**. Não precisa abrir nem descompactar.
 
 ## Passo 2 — Instalar no VS Code

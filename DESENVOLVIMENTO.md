@@ -76,7 +76,6 @@ Toda pergunta vira um **plano de etapas**: um agente = 1 etapa com 1 agente; lad
 
 ## Ideias para as próximas versões
 
-- Exportar/importar agentes e fluxos (sem segredos) em JSON.
 - Histórico de conversas salvas e busca.
 - Condições nos fluxos (ex.: só chamar o revisor de segurança se a resposta tiver código).
 - Tokens/custo por resposta para agentes HTTP.

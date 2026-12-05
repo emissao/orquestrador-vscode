@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## 2.1.0 — 2026-12-05
 
 ### Novidades
 - **Arquivos enviados pelo agente**: quando o Copilot Studio responde com anexos (por exemplo `main.tf`, `README.md`), eles aparecem abaixo da resposta com **Abrir** (no editor), **Salvar** e **Salvar todos** (escolhe a pasta e pergunta antes de substituir). Antes eram descartados.
