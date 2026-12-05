@@ -249,6 +249,12 @@
         { class: 'card-top' },
         avatar(a, 'lg'),
         h('div', { class: 'card-title' }, h('h3', {}, a.name), h('div', { class: 'meta' }, h('span', { class: `pill ${a.kind}` }, a.kind === 'directline' ? icon('cloud') : icon('spark'), kindLabel), inUse ? h('span', { class: 'pill inuse' }, 'no chat') : null)),
+        h(
+          'span',
+          { class: 'card-tools' },
+          h('button', { class: 'icon-btn', title: 'Editar', 'aria-label': 'Editar', onclick: () => openAgent(a) }, icon('edit')),
+          h('button', { class: 'icon-btn danger', title: 'Remover', 'aria-label': 'Remover', onclick: () => removeAgent(a) }, icon('trash')),
+        ),
       ),
       h('div', { class: 'card-detail', title: a.endpoint }, detail),
       h('div', { class: 'card-status' }, secret),
@@ -258,9 +264,6 @@
         { class: 'card-actions' },
         h('button', { class: 'btn sm', onclick: () => testAgent(a) }, icon('plug'), 'Testar'),
         a.needsSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(a) }, icon('key'), a.hasSecret ? 'Trocar segredo' : 'Definir segredo') : null,
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'icon-btn', title: 'Editar', onclick: () => openAgent(a) }, icon('edit')),
-        h('button', { class: 'icon-btn danger', title: 'Remover', onclick: () => removeAgent(a) }, icon('trash')),
       ),
     );
   }
@@ -485,7 +488,17 @@
         h(
           'article',
           { class: `card flow-card${active ? ' active' : ''}` },
-          h('div', { class: 'flow-card-head' }, h('div', {}, h('h3', {}, f.name), f.description ? h('p', { class: 'muted small' }, f.description) : null), active ? h('span', { class: 'pill inuse' }, 'em uso no chat') : null),
+          h(
+            'div',
+            { class: 'flow-card-head' },
+            h('div', { class: 'card-title' }, h('h3', {}, f.name), f.description ? h('p', { class: 'muted small' }, f.description) : null),
+            h(
+              'span',
+              { class: 'card-tools' },
+              h('button', { class: 'icon-btn', title: 'Editar', 'aria-label': 'Editar', onclick: () => openFlow(f) }, icon('edit')),
+              h('button', { class: 'icon-btn danger', title: 'Remover', 'aria-label': 'Remover', onclick: () => removeFlow(f) }, icon('trash')),
+            ),
+          ),
           miniDiagram(f),
           h(
             'div',
@@ -493,9 +506,7 @@
             active
               ? h('button', { class: 'btn sm', onclick: () => useFlow(null) }, icon('stop'), 'Parar de usar no chat')
               : h('button', { class: 'btn sm primary', onclick: () => useFlow(f) }, icon('chat'), 'Usar no chat'),
-            h('span', { class: 'spacer' }),
-            h('button', { class: 'icon-btn', title: 'Editar', onclick: () => openFlow(f) }, icon('edit')),
-            h('button', { class: 'icon-btn danger', title: 'Remover', onclick: () => removeFlow(f) }, icon('trash')),
+            active ? h('span', { class: 'pill inuse' }, 'em uso no chat') : null,
           ),
         ),
       );
