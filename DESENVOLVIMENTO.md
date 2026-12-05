@@ -24,16 +24,11 @@ Esse comando sobe tudo de uma vez, com a saída de cada parte identificada por c
 | `copilot` | Copilot Studio falso em `http://localhost:3978/v3/directline` · segredo `test-secret` |
 | `openai` | API falsa em `http://localhost:3979/v1` · chave `sk-test` · modelo `gpt-test` |
 | `build` | recompila `dist/extension.js` a cada arquivo salvo |
-| `github` | depois de **30 s sem mudanças**: typecheck → testes → commit → push |
+| `dev` | abre uma janela do VS Code com a extensão carregada (mesmo efeito do F5) |
 
-Com ele rodando, aperte **F5** para abrir a janela com a extensão. Depois de mudar o código, recarregue a janela de teste com `Ctrl+R`. **Ctrl+C** encerra tudo.
+Depois de mudar o código, recarregue a janela de teste com `Ctrl+R`. **Ctrl+C** encerra tudo.
 
-Sobre o envio automático para o GitHub:
-- Só sobe se **typecheck e testes passarem**. Se algo falhar, mostra o erro e tenta de novo no próximo salvamento.
-- **Bloqueia** o envio se aparecer arquivo sensível (`.env`, `.pem`, `credentials.json`…) ou uma linha com cara de segredo/chave (OpenAI, GitHub, Direct Line, JWT, chave privada). Nesse caso nada é commitado.
-- A mensagem do commit lista os arquivos alterados. Commits que ficaram só no computador (push que falhou) são enviados na próxima rodada.
-- O repositório é **público**: tudo que for salvo na pasta e não estiver no `.gitignore` vai para o GitHub.
-- Opções: `npm run dev -- --sem-github` (sem commit/push) e `npm run dev -- --espera 60` (espera 60 s em vez de 30).
+Prefere usar o F5 (com depurador)? Rode `npm run dev -- --sem-janela` e aperte F5. Se a porta 3978 ou 3979 já estiver em uso, ele avisa e usa o servidor que já está rodando.
 
 Também dá para rodar pelo VS Code: *Terminal → Run Task → Dev: tudo num terminal*.
 
