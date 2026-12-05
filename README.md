@@ -137,6 +137,7 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 |---|---|
 | O ícone não aparece | `Ctrl+Shift+P` → **Reload Window**. |
 | **Segredo recusado** / **Chave recusada** | O segredo pode ter sido trocado no Copilot Studio. Copie de novo (Passo 3) e, na configuração, clique em **Trocar segredo**. |
+| Quero editar ou apagar um agente/fluxo | Na configuração, use o **lápis** ✏️ ou a **lixeira** 🗑️ no canto de cima do cartão. |
 | **Sem conexão** | Confira internet, VPN e proxy da empresa. |
 | **Sem resposta** depois de muito tempo | Clique em **Tentar de novo**. Se o agente for lento mesmo, aumente o **Tempo máximo** em **Preferências**. |
 | Arrastar arquivo não funciona | Segure **Shift** enquanto solta o arquivo no chat. |
@@ -151,9 +152,23 @@ Ainda com problema? `Ctrl+Shift+P` → **Orquestrador: Mostrar log**. O log most
 - A extensão só manda as suas perguntas para os agentes que **você** cadastrou.
 - A tela no navegador só funciona no seu computador e só quando você manda abrir.
 
+## Vale para todos os projetos?
+
+Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abrir** no VS Code, até você desinstalar.
+
+| O quê | Onde fica |
+|---|---|
+| Agentes, fluxos e preferências | Iguais em **todos** os projetos. |
+| Segredos e chaves | Guardados **uma vez só**, no cofre do Windows. |
+| Histórico do chat | **Separado por projeto**: cada pasta tem a sua conversa. |
+
+> Ela **não se atualiza sozinha** (não vem da loja de extensões). Veja abaixo como atualizar.
+> Em **outro computador**, instale o `.vsix` de novo e coloque os segredos outra vez.
+
 ## Atualizar ou desinstalar
 
-- **Atualizar:** baixe o `.vsix` novo e repita o **Passo 2**. Seus agentes, fluxos e segredos continuam lá.
+- **Atualizar:** baixe o `.vsix` novo em **[Releases](../../releases/latest)** e repita o **Passo 2**. Seus agentes, fluxos e segredos continuam lá.
+- **Qual versão eu tenho?** `Ctrl+Shift+X` → procure **Orquestrador**: o número aparece ao lado do nome.
 - **Desinstalar:** `Ctrl+Shift+X` → procure **Orquestrador** → engrenagem → **Uninstall**. Para apagar os segredos antes, use `Ctrl+Shift+P` → **Orquestrador: Apagar segredo/chave de um agente**.
 
 ---

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.2 — 2026-12-05
+
+### Correções
+- Tela de configuração: o botão de remover (lixeira) saía para fora do cartão. Editar e remover agora ficam no canto de cima do cartão (agentes e fluxos).
+- Abas e cartões se ajustam melhor em telas estreitas.
+
+### Desenvolvimento
+- `npm run dev`: um terminal só com os servidores falsos, build automático e a janela de teste da extensão.
+
 ## 2.0.1 — 2026-12-05
 
 ### Correções
