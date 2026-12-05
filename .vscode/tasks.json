@@ -1,6 +1,7 @@
 {
   "version": "2.0.0",
   "tasks": [
+    { "label": "Dev: tudo num terminal (mocks + watch + GitHub)", "type": "npm", "script": "dev", "isBackground": true, "problemMatcher": [] },
     { "type": "npm", "script": "compile", "group": { "kind": "build", "isDefault": true }, "problemMatcher": "$esbuild" },
     { "type": "npm", "script": "watch", "isBackground": true, "problemMatcher": "$esbuild-watch" },
     { "type": "npm", "script": "test", "group": "test", "problemMatcher": [] },

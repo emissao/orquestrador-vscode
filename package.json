@@ -217,6 +217,7 @@
     }
   },
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "compile": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit -p .",

@@ -11,12 +11,33 @@ npm test             # todos os testes (node:test)
 npm run package      # typecheck + build de produção + .vsix
 ```
 
-Abra a pasta no VS Code e aperte **F5**: abre uma janela nova com a extensão carregada. Para testar sem agentes reais, rode os servidores falsos (também em *Terminal → Run Task*):
+## Dia a dia: um terminal só
 
 ```bash
-node test/mock-directline.js   # Copilot Studio falso: http://localhost:3978/v3/directline · segredo test-secret
-node test/mock-openai.js       # API falsa: http://localhost:3979/v1 · chave sk-test · modelo gpt-test
+npm run dev
 ```
+
+Esse comando sobe tudo de uma vez, com a saída de cada parte identificada por cor:
+
+| Parte | O que faz |
+|---|---|
+| `copilot` | Copilot Studio falso em `http://localhost:3978/v3/directline` · segredo `test-secret` |
+| `openai` | API falsa em `http://localhost:3979/v1` · chave `sk-test` · modelo `gpt-test` |
+| `build` | recompila `dist/extension.js` a cada arquivo salvo |
+| `github` | depois de **30 s sem mudanças**: typecheck → testes → commit → push |
+
+Com ele rodando, aperte **F5** para abrir a janela com a extensão. Depois de mudar o código, recarregue a janela de teste com `Ctrl+R`. **Ctrl+C** encerra tudo.
+
+Sobre o envio automático para o GitHub:
+- Só sobe se **typecheck e testes passarem**. Se algo falhar, mostra o erro e tenta de novo no próximo salvamento.
+- **Bloqueia** o envio se aparecer arquivo sensível (`.env`, `.pem`, `credentials.json`…) ou uma linha com cara de segredo/chave (OpenAI, GitHub, Direct Line, JWT, chave privada). Nesse caso nada é commitado.
+- A mensagem do commit lista os arquivos alterados. Commits que ficaram só no computador (push que falhou) são enviados na próxima rodada.
+- O repositório é **público**: tudo que for salvo na pasta e não estiver no `.gitignore` vai para o GitHub.
+- Opções: `npm run dev -- --sem-github` (sem commit/push) e `npm run dev -- --espera 60` (espera 60 s em vez de 30).
+
+Também dá para rodar pelo VS Code: *Terminal → Run Task → Dev: tudo num terminal*.
+
+Os servidores falsos também rodam sozinhos: `node test/mock-directline.js` e `node test/mock-openai.js`.
 
 Comandos que o Copilot Studio falso entende na mensagem: `[lento]` (3 s), `[401]` (força reconexão), `[multi]` (2 mensagens), `[fim]` (endOfConversation), `[nada]` (nunca responde).
 
