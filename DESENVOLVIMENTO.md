@@ -1,0 +1,67 @@
+# Desenvolvimento
+
+Guia para quem vai mexer no código. Para instalar e usar, veja o [README](README.md).
+
+## Preparar
+
+```bash
+npm install
+npm run compile      # esbuild -> dist/extension.js
+npm test             # todos os testes (node:test)
+npm run package      # typecheck + build de produção + .vsix
+```
+
+Abra a pasta no VS Code e aperte **F5**: abre uma janela nova com a extensão carregada. Para testar sem agentes reais, rode os servidores falsos (também em *Terminal → Run Task*):
+
+```bash
+node test/mock-directline.js   # Copilot Studio falso: http://localhost:3978/v3/directline · segredo test-secret
+node test/mock-openai.js       # API falsa: http://localhost:3979/v1 · chave sk-test · modelo gpt-test
+```
+
+Comandos que o Copilot Studio falso entende na mensagem: `[lento]` (3 s), `[401]` (força reconexão), `[multi]` (2 mensagens), `[fim]` (endOfConversation), `[nada]` (nunca responde).
+
+## Arquitetura
+
+```
+src/
+  extension.ts         ativação, comandos, migração da 1.0
+  chatViewProvider.ts  controlador: chat (view lateral e aba), execução por etapas, RPC da configuração
+  agents.ts            cadastro de agentes/fluxos/seleção (globalState) + segredos (SecretStorage)
+  directline.ts        cliente Direct Line v3 (sem dependência do vscode)
+  openaiClient.ts      cliente Chat Completions com streaming (sem dependência do vscode)
+  configServer.ts      servidor local do app de configuração (127.0.0.1 + token)
+  markdown.ts          markdown-it (html:false) + highlight.js + extração de especialistas
+  typer.ts             digitação assistida no editor/terminal
+media/
+  chat.js / chat.css       webview do chat (JS puro)
+  config.js / config.css   app de configuração (mesmo código no webview e no navegador)
+test/
+  *.test.js                node:test
+  mock-directline.js       Copilot Studio falso
+  mock-openai.js           API OpenAI falsa
+  fake-vscode.js           API vscode mínima para testar o host fora do VS Code
+```
+
+Toda pergunta vira um **plano de etapas**: um agente = 1 etapa com 1 agente; lado a lado = 1 etapa com N; em sequência = N etapas com 1; fluxo = o que você montou. A partir da 2ª etapa o texto enviado é montado com a instrução da etapa (ou `orquestrador.chainPrompt`).
+
+## Regras de segurança (não quebrar)
+
+- Segredos e chaves só no `SecretStorage`. Nunca em settings, globalState, arquivos, logs, webview ou navegador.
+- O canal de Output registra só eventos (status HTTP, tempos, erros sem dados). Os testes conferem isso.
+- Webviews com CSP estrita (`default-src 'none'`, scripts só com nonce). Nada de `innerHTML` com texto vindo de agentes ou do usuário; o markdown é renderizado no host com `html: false`.
+- O servidor de configuração escuta só em `127.0.0.1`, exige token, confere `Host` e `Origin` e só aceita JSON.
+
+## Publicar uma versão
+
+1. Atualize `version` no `package.json` e o `CHANGELOG.md`.
+2. `npm test && npm run package`
+3. Commit, tag (`git tag v2.0.1`) e push com a tag.
+4. Crie a release no GitHub anexando o `.vsix`.
+
+## Ideias para as próximas versões
+
+- Exportar/importar agentes e fluxos (sem segredos) em JSON.
+- Histórico de conversas salvas e busca.
+- Condições nos fluxos (ex.: só chamar o revisor de segurança se a resposta tiver código).
+- Tokens/custo por resposta para agentes HTTP.
+- Assinatura via WebSocket do Direct Line no lugar do polling.
