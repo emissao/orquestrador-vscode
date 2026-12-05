@@ -7,6 +7,11 @@
 - Aceita `contentUrl` do Direct Line (baixado com o token da conversa), `data:` URLs, conteúdo de texto inline e links externos (baixados sem credencial). Se o download falhar, o arquivo aparece com o motivo e um botão para abrir o link.
 - Em sequência e em fluxos, os arquivos de uma etapa seguem anexados para a próxima. Agentes HTTP recebem só os de texto e imagem; os outros são listados no texto.
 - Os arquivos ficam no armazenamento da extensão (limite de 15 MB cada) e são apagados em **Nova conversa** ou quando saem do histórico.
+- **Chave de API nas configurações**: aparece mascarada (`sk-****…a1b2`), com **Mostrar** (30 s, só dentro do VS Code), **Copiar**, **Trocar** e **Remover**. A chave nova tem o formato validado e é testada antes de salvar; se o teste falhar, a atual só é trocada se você confirmar.
+- **Profile portátil**: agentes, fluxos, seleção e preferências ficam em `profile.json` (com `version` para migrações), por padrão em `C:\Users\<você>\.orquestrador`, junto com um `LEIA-ME.md` que documenta o formato. Em **Preferências → Caminho do profile** dá para apontar para outra pasta e carregar a configuração dela. Caminho inexistente ou arquivo inválido: mostra o erro e não grava nada.
+- Profile e configurações ficam sincronizados nos dois sentidos: mudanças na tela vão para o arquivo, e mudanças no arquivo (à mão ou por sincronização) são carregadas.
+- As chaves ficam só no cofre do sistema por padrão. A opção **Incluir chaves de API no profile** pede confirmação e avisa que elas ficam legíveis no arquivo. Se o profile carregado não tiver as chaves, a extensão pede as que faltam.
+- Mensagens de erro e o log não mostram chaves, nem as que a API ecoa na resposta de erro.
 
 ## 2.0.2 — 2026-12-05
 

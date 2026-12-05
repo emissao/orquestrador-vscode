@@ -148,7 +148,9 @@ Ainda com problema? `Ctrl+Shift+P` → **Orquestrador: Mostrar log**. O log most
 
 ## Segurança, em poucas palavras
 
-- Segredos e chaves ficam no **cofre do Windows** (o mesmo onde o VS Code guarda logins). Não ficam em arquivos, configurações, nem no navegador.
+- Segredos e chaves ficam no **cofre do Windows** (o mesmo onde o VS Code guarda logins). Por padrão não vão para o profile, nem para configurações, nem para o navegador.
+- Na tela de configurações a chave aparece **mascarada** (`sk-****…a1b2`). Dá para mostrar por 30 segundos (só dentro do VS Code), copiar, trocar e remover. A chave nova é testada antes de salvar.
+- Se você ligar **Incluir chaves de API no profile**, elas ficam **legíveis** no `profile.json`. Quem tiver acesso à pasta tem as chaves.
 - A extensão só manda as suas perguntas para os agentes que **você** cadastrou.
 - A tela no navegador só funciona no seu computador e só quando você manda abrir.
 
@@ -158,12 +160,22 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 
 | O quê | Onde fica |
 |---|---|
-| Agentes, fluxos e preferências | Iguais em **todos** os projetos. |
+| Agentes, fluxos e preferências | Iguais em **todos** os projetos, salvos no **profile** (`C:\Users\<você>\.orquestrador\profile.json`). |
 | Segredos e chaves | Guardados **uma vez só**, no cofre do Windows. |
-| Histórico do chat | **Separado por projeto**: cada pasta tem a sua conversa. |
+| Histórico do chat | **Separado por projeto**: cada pasta tem a sua conversa (não vai no profile). |
 
 > Ela **não se atualiza sozinha** (não vem da loja de extensões). Veja abaixo como atualizar.
-> Em **outro computador**, instale o `.vsix` de novo e coloque os segredos outra vez.
+
+## Levar a configuração para outro computador
+
+Toda a configuração fica numa pasta de **profile** (por padrão `C:\Users\<você>\.orquestrador`), num arquivo `profile.json` legível. A pasta tem um `LEIA-ME.md` que explica o formato.
+
+1. Copie a pasta do profile para o outro computador (pendrive, rede, OneDrive…).
+2. Lá, instale o `.vsix` e abra **Configurar agentes** → **Preferências** → **Caminho do profile**.
+3. Aponte para a pasta copiada (**Escolher…**) e clique em **Carregar**. Confirme.
+4. A extensão pede a chave de cada agente. As chaves não vão no profile, a menos que você tenha ligado **Incluir chaves de API no profile**.
+
+Enquanto a extensão estiver apontada para uma pasta, o que você muda na tela é gravado no `profile.json`, e o que muda no arquivo (à mão ou por sincronização) é carregado. Se o caminho não existir ou o arquivo estiver inválido, a extensão mostra o erro e não grava nada.
 
 ## Atualizar ou desinstalar
 

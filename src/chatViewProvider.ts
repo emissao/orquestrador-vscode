@@ -3,7 +3,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { BotFile, DirectLineAttachment, DirectLineClient, DirectLineError, sanitizeFileName } from './directline';
 import { OpenAIClient, acceptsAttachment } from './openaiClient';
-import { AgentClient, AgentConfig, AgentStore, Flow, needsSecret, secretKeyFor } from './agents';
+import { AgentClient, AgentConfig, AgentStore, Flow, PROFILE_STATE_KEYS, needsSecret, secretKeyFor } from './agents';
+import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
+import { ProfileManager } from './profileManager';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
 import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
@@ -23,7 +25,6 @@ interface GroupStage {
   prompt?: string;
 }
 
-const SETTINGS_KEYS = ['endpoint', 'userId', 'timeoutSeconds', 'idleSeconds', 'discardGreeting', 'chainPrompt', 'typingAnimation', 'configPort'] as const;
 
 interface GroupAgent {
   id: string;
@@ -127,12 +128,29 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly tracker: EditorTracker;
   private configPanel?: vscode.WebviewPanel;
   private readonly server: ConfigServer;
+  readonly profile: ProfileManager;
 
   constructor(
     private readonly ctx: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
   ) {
-    this.store = new AgentStore(ctx.globalState, ctx.secrets, newId);
+    // Toda mudança de agentes/fluxos/seleção é refletida no profile ativo.
+    const state = ctx.globalState;
+    const tracked = {
+      get: <T>(k: string, d: T): T => state.get<T>(k, d),
+      update: async (k: string, v: unknown) => {
+        await state.update(k, v);
+        if (PROFILE_STATE_KEYS.includes(k)) this.profile?.scheduleWrite();
+      },
+    };
+    this.store = new AgentStore(tracked, ctx.secrets, newId);
+    this.profile = new ProfileManager(ctx, this.store, log, {
+      onApplied: async () => {
+        this.resetAllClients();
+        await this.notify();
+      },
+      askMissingSecrets: (agents) => this.askMissingSecrets(agents),
+    });
     this.messages = ctx.workspaceState.get<StoredMessage[]>(HISTORY_KEY, []);
     this.restoredNoticePending = this.messages.length > 0;
     this.tracker = new EditorTracker();
@@ -176,7 +194,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     webview.onDidReceiveMessage((m) => this.onMessage(m, webview).catch((e) => this.log.error(`erro no handler: ${errMsg(e)}`)));
   }
 
+  /** Carrega (ou cria) o profile ativo. Chamado na ativação. */
+  initProfile(): Promise<void> {
+    return this.profile.init();
+  }
+
   dispose(): void {
+    this.profile.dispose();
     this.server.stop();
     this.abort?.abort();
     this.clients.forEach((c) => c.dispose());
@@ -186,12 +210,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   async onSecretChanged(key: string): Promise<void> {
     const agent = this.store.list().find((a) => secretKeyFor(a.id) === key);
     if (agent) this.resetClient(agent.id);
+    this.profile.onSecretsChanged();
     await this.notify();
   }
 
   onConfigChanged(): void {
     this.log.info('configuração alterada: os agentes abrem novas conversas');
     this.resetAllClients();
+    this.profile.scheduleWrite();
   }
 
   focusInput(): void {
@@ -244,7 +270,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   async pickAndClearSecret(): Promise<void> {
     const a = await this.pickAgent('Apagar o segredo/chave de qual agente?', (x) => needsSecret(x));
     if (!a) return;
-    await this.ctx.secrets.delete(secretKeyFor(a.id));
+    await this.store.deleteSecret(a.id);
+    this.resetClient(a.id);
     vscode.window.showInformationMessage(`Orquestrador: segredo de "${a.name}" apagado.`);
   }
 
@@ -271,7 +298,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'deleteAgent':
         return this.deleteAgent(String(m.id));
       case 'setAgentSecret':
-        return this.promptSecret(String(m.id));
+        await this.promptSecret(String(m.id));
+        return;
       case 'testAgent':
         return this.testAgent(String(m.id));
       case 'copy':
@@ -503,15 +531,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       const isDL = agent.kind === 'directline';
+      // A API pode ecoar a chave (inteira ou mascarada) na mensagem de erro.
+      const msg = redactSecrets(e.message, [await this.store.getSecret(agent.id) ?? '']);
       const map: Record<string, [string, string, boolean]> = {
         nosecret: ['Sem segredo', `Defina o ${isDL ? 'segredo' : 'chave'} de "${agent.name}" em Agentes.`, true],
-        auth: [isDL ? 'Segredo recusado' : 'Chave recusada', `${e.message} Ajuste em Agentes → ${agent.name}.`, true],
+        auth: [isDL ? 'Segredo recusado' : 'Chave recusada', `${msg} Ajuste em Agentes → ${agent.name}.`, true],
         network: ['Sem conexão', `Não foi possível falar com "${agent.name}". Verifique rede, proxy/VPN e a URL do agente.`, true],
-        timeout: ['Sem resposta', `${e.message}. Tente de novo ou aumente orquestrador.timeoutSeconds.`, true],
-        http: ['Erro na API', e.message + '.', true],
-        unsupported: ['Anexo não suportado', e.message, false],
+        timeout: ['Sem resposta', `${msg}. Tente de novo ou aumente orquestrador.timeoutSeconds.`, true],
+        http: ['Erro na API', msg + '.', true],
+        unsupported: ['Anexo não suportado', msg, false],
       };
-      const [title, detail, retry] = map[e.kind] ?? ['Erro', e.message, true];
+      const [title, detail, retry] = map[e.kind] ?? ['Erro', msg, true];
       if (e.kind === 'auth') this.resetClient(agent.id);
       await this.add({ ...base, id: newId(), role: 'error', errorTitle: title, text: detail, retry });
       return;
@@ -632,8 +662,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const settings: Record<string, unknown> = {};
     for (const k of SETTINGS_KEYS) settings[k] = cfg.get(k);
     settings.chainPrompt = settings.chainPrompt || DEFAULT_CHAIN_PROMPT;
+    const agents = await Promise.all(
+      (await this.agentsView()).map(async (a) => {
+        if (!a.needsSecret || !a.hasSecret) return a;
+        const v = await this.store.getSecret(a.id);
+        return { ...a, secretMask: v ? maskSecret(v) : undefined };
+      }),
+    );
     return {
-      agents: await this.agentsView(),
+      profile: await this.profile.status(),
+      agents,
       flows: this.store.flows(),
       selection: this.store.selection(),
       settings,
@@ -643,7 +681,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** RPC comum ao webview de configuração e ao navegador. Nunca recebe nem devolve segredos. */
   private async rpc(method: string, p: any, origin: 'webview' | 'browser'): Promise<unknown> {
-    p = p ?? {};
+    try {
+      return await this.rpcInner(method, p ?? {}, origin);
+    } catch (e) {
+      // Erros voltam para a tela (e, no navegador, pela rede local): sem chaves.
+      throw new Error(errMsg(e));
+    }
+  }
+
+  private async rpcInner(method: string, p: any, origin: 'webview' | 'browser'): Promise<unknown> {
     switch (method) {
       case 'getState':
         return this.configState();
@@ -660,15 +706,57 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.store.remove(String(p.id));
         await this.notify();
         return true;
-      case 'setSecret':
+      case 'setSecret': {
         // Abre a caixa de senha do VS Code: o segredo não passa pelo app.
         if (origin === 'browser') vscode.window.showInformationMessage('Orquestrador: digite o segredo na caixa que abriu no VS Code.');
-        await this.promptSecret(String(p.id));
-        return this.configState();
-      case 'clearSecret':
-        await this.ctx.secrets.delete(secretKeyFor(String(p.id)));
-        this.resetClient(String(p.id));
+        const outcome = await this.promptSecret(String(p.id));
+        return { outcome, state: await this.configState() };
+      }
+      case 'clearSecret': {
+        const a = this.store.get(String(p.id));
+        if (!a) throw new Error('Agente não encontrado.');
+        await this.store.deleteSecret(a.id);
+        this.resetClient(a.id);
+        this.log.info(`chave removida de ${a.name}`);
         await this.notify();
+        return this.configState();
+      }
+      case 'revealSecret': {
+        // O valor só vai para a aba dentro do VS Code; no navegador ele trafegaria por HTTP local.
+        if (origin !== 'webview') throw new Error('Por segurança, a chave só pode ser exibida na tela de configurações dentro do VS Code.');
+        const a = this.store.get(String(p.id));
+        const v = a ? await this.store.getSecret(a.id) : undefined;
+        if (!a || !v) throw new Error('Este agente não tem chave salva.');
+        this.log.info(`chave exibida na tela: ${a.name}`);
+        return { value: v };
+      }
+      case 'copySecret': {
+        // Copiada pelo próprio VS Code: o valor não passa pela tela.
+        const a = this.store.get(String(p.id));
+        const v = a ? await this.store.getSecret(a.id) : undefined;
+        if (!a || !v) throw new Error('Este agente não tem chave salva.');
+        await vscode.env.clipboard.writeText(v);
+        this.log.info(`chave copiada: ${a.name}`);
+        return true;
+      }
+      case 'profileStatus':
+        return this.profile.status();
+      case 'setProfilePath': {
+        const r = await this.profile.switchTo(String(p.path ?? ''));
+        return { ...r, state: await this.configState() };
+      }
+      case 'useDefaultProfile': {
+        const r = await this.profile.useDefault();
+        return { ...r, state: await this.configState() };
+      }
+      case 'pickProfileFolder':
+        return { path: (await this.profile.pickFolder()) ?? null };
+      case 'setIncludeSecrets': {
+        const r = await this.profile.setIncludeSecrets(!!p.on);
+        return { ...r, state: await this.configState() };
+      }
+      case 'revealProfile':
+        await this.profile.reveal();
         return true;
       case 'testAgent': {
         const a = this.store.get(String(p.id));
@@ -699,6 +787,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         for (const [k, v] of Object.entries(p.settings ?? {})) {
           if ((SETTINGS_KEYS as readonly string[]).includes(k)) await cfg.update(k, v, vscode.ConfigurationTarget.Global);
         }
+        this.profile.scheduleWrite();
         await this.notify();
         return this.configState();
       }
@@ -749,9 +838,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.notify();
   }
 
-  private async promptSecret(id: string): Promise<void> {
+  /** Pede a chave na caixa de senha do VS Code, valida o formato e testa a conexão antes de salvar. */
+  private async promptSecret(id: string): Promise<'saved' | 'cancelled' | 'not-saved'> {
     const a = this.store.get(id);
-    if (!a) return;
+    if (!a) return 'cancelled';
     const isDL = a.kind === 'directline';
     const value = await vscode.window.showInputBox({
       title: `${isDL ? 'Segredo do Direct Line' : 'Chave da API'} — ${a.name}`,
@@ -760,14 +850,50 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         : 'Cole a chave da API. Fica só no cofre do sistema.',
       password: true,
       ignoreFocusOut: true,
-      validateInput: (v) => (v.trim().length < 4 ? 'Valor curto demais.' : undefined),
+      validateInput: (v) => validateSecret(v),
     });
-    if (!value) return;
-    await this.store.setSecret(id, value.trim());
+    if (!value) return 'cancelled';
+    const secret = value.trim();
+    if (validateSecret(secret)) return 'cancelled';
+    const tested = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Orquestrador: testando a chave de "${a.name}"…` },
+      async () => {
+        try {
+          await this.makeClient(a, secret).testConnection();
+          return undefined;
+        } catch (e) {
+          return redactSecrets(errMsg(e), [secret]);
+        }
+      },
+    );
+    if (tested !== undefined) {
+      const pick = await vscode.window.showWarningMessage(
+        `O teste com a nova chave de "${a.name}" falhou.`,
+        { modal: true, detail: `${tested}\n\nA chave atual não foi alterada.` },
+        'Salvar mesmo assim',
+      );
+      if (pick !== 'Salvar mesmo assim') {
+        this.post({ type: 'toast', level: 'warn', text: `Chave de "${a.name}" não alterada (o teste falhou).` });
+        return 'not-saved';
+      }
+    }
+    await this.store.setSecret(id, secret);
     this.resetClient(id);
-    this.log.info(`segredo definido para ${a.name}`);
+    this.log.info(`segredo definido para ${a.name}${tested !== undefined ? ' (teste falhou, salvo mesmo assim)' : ' (teste ok)'}`);
     await this.notify();
-    this.post({ type: 'toast', text: `Segredo de "${a.name}" salvo no cofre do sistema.` });
+    this.post({ type: 'toast', text: `Chave de "${a.name}" salva no cofre do sistema.` });
+    return 'saved';
+  }
+
+  /** Profile carregado sem algumas chaves: oferece informar agora, uma por vez. */
+  private async askMissingSecrets(agents: AgentConfig[]): Promise<void> {
+    const names = agents.map((a) => `"${a.name}"`).join(', ');
+    const pick = await vscode.window.showInformationMessage(
+      `Orquestrador: falta a chave de ${names} neste computador (o profile não traz as chaves).`,
+      'Informar agora',
+    );
+    if (pick !== 'Informar agora') return;
+    for (const a of agents) if ((await this.promptSecret(a.id)) === 'cancelled') break;
   }
 
   private async testAgent(id: string): Promise<void> {
@@ -778,7 +904,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const msg = await this.makeClient(a).testConnection();
       this.post({ type: 'agentTest', id, status: 'ok', text: msg });
     } catch (e) {
-      this.post({ type: 'agentTest', id, status: 'fail', text: e instanceof DirectLineError ? e.message : errMsg(e) });
+      this.post({ type: 'agentTest', id, status: 'fail', text: errMsg(e) });
     }
   }
 
@@ -1041,11 +1167,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   // ------------------------------------------------------------ clientes e estado
 
-  private makeClient(a: AgentConfig): AgentClient {
+  /** `secret` testa uma chave candidata sem salvá-la. */
+  private makeClient(a: AgentConfig, secret?: string): AgentClient {
     const cfg = vscode.workspace.getConfiguration('orquestrador');
     const timeoutSeconds = Math.max(10, cfg.get<number>('timeoutSeconds', 180));
     const logger = (ev: string) => this.log.info(`[${a.name}] ${ev}`);
-    const getSecret = async () => this.store.getSecret(a.id);
+    const getSecret = async () => (secret !== undefined ? secret : this.store.getSecret(a.id));
     if (a.kind === 'openai') {
       return new OpenAIClient({
         url: a.endpoint,
@@ -1196,6 +1323,7 @@ function preview(code: string): string {
   return head.join('\n') + (lines.length > 8 ? `\n… (+${lines.length - 8} linhas)` : '');
 }
 
+/** Mensagem de erro para tela/log, sem nada que pareça chave. */
 function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return redactSecrets(e instanceof Error ? e.message : String(e));
 }

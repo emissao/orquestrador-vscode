@@ -22,6 +22,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('orquestrador.newChat', () => provider.newChat()),
     vscode.commands.registerCommand('orquestrador.manageAgents', () => provider.openConfig('agents')),
     vscode.commands.registerCommand('orquestrador.manageFlows', () => provider.openConfig('flows')),
+    vscode.commands.registerCommand('orquestrador.openSettings', () => provider.openConfig('settings')),
     vscode.commands.registerCommand('orquestrador.openConfigInBrowser', async () => {
       try {
         const url = await provider.openConfigInBrowser();
@@ -52,6 +53,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   } catch (e) {
     log.warn(`migração não concluída: ${e instanceof Error ? e.message : e}`);
+  }
+
+  // Profile portátil: carrega o ativo (ou cria na pasta padrão com a configuração atual).
+  try {
+    await provider.initProfile();
+  } catch (e) {
+    log.warn(`profile não carregado: ${(e as { code?: string })?.code ?? 'erro'}`);
   }
   log.info('extensão ativada');
 }

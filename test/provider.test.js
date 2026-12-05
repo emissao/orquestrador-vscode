@@ -32,7 +32,9 @@ after(async () => {
 
 /** Provider com webview pronta e agentes cadastrados (com segredo). */
 async function setup(agents = [], opts = {}) {
-  const ctx = vscode.makeContext();
+  // Cada provider com a própria pasta de profile (nunca a pasta real do usuário).
+  process.env.ORQUESTRADOR_PROFILE_DIR = opts.profileDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'orq-profile-'));
+  const ctx = opts.ctx ?? vscode.makeContext();
   const p = new ChatViewProvider(ctx, vscode.log);
   const v = vscode.makeView();
   p.resolveWebviewView(v.view);
@@ -43,6 +45,7 @@ async function setup(agents = [], opts = {}) {
     ids[a.name] = saved.id;
   }
   if (opts.select) await p.store.setSelection(opts.select(ids));
+  if (opts.profile !== false) await p.initProfile();
   const init = v.waitFor((m) => m.type === 'init');
   v.send({ type: 'ready' });
   return { p, v, ctx, ids, init: await init };
@@ -51,6 +54,27 @@ const DL = (name = 'Orquestrador', extra = {}) => ({ name, kind: 'directline', e
 const GPT = (name = 'GPT', extra = {}) => ({ name, kind: 'openai', endpoint: oaServer.url, model: 'gpt-test', auth: 'bearer', ...extra });
 const ask = (v, text) => v.send({ type: 'send', text, attachments: [], contexts: [] });
 const idle = (v) => v.waitFor((m) => m.type === 'busy' && m.busy === false, 30000);
+/** Chama a RPC da tela de configurações (aba do VS Code) de um provider. */
+function configCaller(p) {
+  p.openConfig('settings');
+  const pv = vscode.__calls.panels.at(-1).panel.__v;
+  let seq = 1000;
+  return async (method, params) => {
+    const id = ++seq;
+    const r = pv.waitFor((m) => m.type === 'rpc' && m.id === id);
+    pv.send({ id, method, params });
+    const res = await r;
+    if (res.error) throw new Error(res.error);
+    return res.result;
+  };
+}
+/** Espera o debounce e as gravações pendentes do profile. */
+const settle = async (p) => {
+  await new Promise((r) => setTimeout(r, 250));
+  await p.profile.flush();
+};
+const readProfile = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'profile.json'), 'utf8'));
+const LONG_KEY = 'sk-proj-abcdefghijklmnop1234';
 const bots = (v) => v.posted.filter((m) => m.type === 'append' && m.message.role === 'bot').map((m) => m.message);
 
 test('sem agentes: tela de boas-vindas (lista vazia)', async () => {
@@ -275,8 +299,11 @@ test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada d
   delete vscode.__config.chainPrompt;
 
   // Segredo pela caixa de senha do VS Code (não pelo app).
+  // A chave nova é testada antes de salvar; o mock recusa, e o usuário confirma "Salvar mesmo assim".
   vscode.__inputQueue.push('novo-segredo');
-  await call('setSecret', { id: ids.GPT });
+  vscode.__warnAnswers.push('Salvar mesmo assim');
+  const ss = await call('setSecret', { id: ids.GPT });
+  assert.equal(ss.outcome, 'saved');
   assert.equal(ctx.secrets._map.get(secretKeyFor(ids.GPT)), 'novo-segredo');
   assert.match(vscode.__calls.inputBox.at(-1), /Chave da API — GPT/);
 
@@ -390,8 +417,197 @@ test('em sequência: arquivos da primeira resposta seguem anexados para a próxi
   assert.equal(bots(v).length, 3);
 });
 
+test('chave nas configurações: mascarada, mostrar só no VS Code, copiar, trocar com teste e remover', async () => {
+  const { p, ids, ctx } = await setup([DL(), GPT('Longa', { secret: LONG_KEY })]);
+  const call = configCaller(p);
+  const st = await call('getState');
+  const longa = st.agents.find((a) => a.name === 'Longa');
+  assert.equal(longa.secretMask, 'sk-proj-****…1234');
+  assert.equal(st.agents.find((a) => a.name === 'Orquestrador').secretMask, '••••••••', 'chave curta não mostra nada');
+  assert.ok(!JSON.stringify(st).includes('abcdefghijklmnop') && !JSON.stringify(st).includes(dl.SECRET), 'estado só com máscara');
+
+  // Mostrar: só na aba do VS Code; no navegador é recusado.
+  assert.equal((await call('revealSecret', { id: ids.Longa })).value, LONG_KEY);
+  await assert.rejects(p.rpc('revealSecret', { id: ids.Longa }, 'browser'), /dentro do VS Code/);
+
+  // Copiar: pelo VS Code (vale também no navegador, o valor não passa pela página).
+  assert.equal(await p.rpc('copySecret', { id: ids.Longa }, 'browser'), true);
+  assert.equal(vscode.__calls.clipboard.at(-1), LONG_KEY);
+
+  // Trocar: formato inválido não salva.
+  vscode.__inputQueue.push('com espaco');
+  assert.equal((await call('setSecret', { id: ids.Orquestrador })).outcome, 'cancelled');
+  // Teste de conexão ok: salva sem perguntar.
+  const warns = vscode.__calls.warn.length;
+  vscode.__inputQueue.push(dl.SECRET);
+  assert.equal((await call('setSecret', { id: ids.Orquestrador })).outcome, 'saved');
+  assert.equal(vscode.__calls.warn.length, warns, 'sem aviso quando o teste passa');
+  // Teste falha e o usuário não confirma: a chave atual fica.
+  vscode.__inputQueue.push('segredo-errado-123');
+  const r = await call('setSecret', { id: ids.Orquestrador });
+  assert.equal(r.outcome, 'not-saved');
+  assert.equal(ctx.secrets._map.get(secretKeyFor(ids.Orquestrador)), dl.SECRET);
+  assert.match(vscode.__calls.warn.at(-1), /teste com a nova chave de "Orquestrador" falhou/);
+  assert.ok(!vscode.__calls.warn.join('\n').includes('segredo-errado-123'));
+
+  // Remover.
+  const after = await call('clearSecret', { id: ids.Longa });
+  const a2 = after.agents.find((a) => a.name === 'Longa');
+  assert.equal(a2.hasSecret, false);
+  assert.equal(a2.secretMask, undefined);
+  assert.equal(ctx.secrets._map.has(secretKeyFor(ids.Longa)), false);
+  await assert.rejects(call('revealSecret', { id: ids.Longa }), /não tem chave/);
+});
+
+test('profile: criado na pasta padrão, sem chaves, e sincronizado com as configurações', async () => {
+  const { p } = await setup([DL(), GPT()]);
+  const dir = process.env.ORQUESTRADOR_PROFILE_DIR;
+  const call = configCaller(p);
+  let prof = readProfile(dir);
+  assert.equal(prof.format, 'orquestrador-profile');
+  assert.equal(prof.version, 1);
+  assert.deepEqual(prof.agents.map((a) => a.name), ['Orquestrador', 'GPT']);
+  assert.equal(prof.includeSecrets, false);
+  assert.equal(prof.secrets, undefined);
+  const raw = fs.readFileSync(path.join(dir, 'profile.json'), 'utf8');
+  assert.ok(!raw.includes(dl.SECRET) && !raw.includes(oa.KEY), 'sem chaves no arquivo');
+  assert.match(fs.readFileSync(path.join(dir, 'LEIA-ME.md'), 'utf8'), /Levar para outro computador/);
+  const st = await call('profileStatus');
+  assert.equal(st.ok, true);
+  assert.equal(st.isDefault, true);
+
+  // Tela -> profile.
+  await call('saveFlow', { flow: { name: 'Dupla', stages: [{ agentIds: prof.agents.map((a) => a.id) }] } });
+  await call('saveSettings', { settings: { timeoutSeconds: 77 } });
+  await settle(p);
+  prof = readProfile(dir);
+  assert.equal(prof.flows[0].name, 'Dupla');
+  assert.equal(prof.settings.timeoutSeconds, 77);
+  vscode.__config.timeoutSeconds = 20;
+
+  // Arquivo -> configuração (edição externa válida).
+  const gpt = prof.agents.find((a) => a.name === 'GPT');
+  fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify({ ...prof, agents: prof.agents.map((a) => (a.id === gpt.id ? { ...a, model: 'gpt-mini' } : a)), settings: { ...prof.settings, timeoutSeconds: 55 } }, null, 2));
+  await p.profile.onExternalChange();
+  assert.equal(p.store.get(gpt.id).model, 'gpt-mini');
+  assert.equal(vscode.__config.timeoutSeconds, 55, 'preferência do arquivo vai para o settings.json');
+  vscode.__config.timeoutSeconds = 20;
+
+  // Arquivo inválido: avisa e para de gravar (não sobrescreve).
+  const broken = '{ "format": "orquestrador-profile", "version": 1, "agents": [ }';
+  fs.writeFileSync(path.join(dir, 'profile.json'), broken);
+  await p.profile.onExternalChange();
+  const bad = await call('profileStatus');
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /JSON válido.*linha 1/);
+  await call('saveFlow', { flow: { name: 'Outro', stages: [{ agentIds: [gpt.id] }] } });
+  await settle(p);
+  assert.equal(fs.readFileSync(path.join(dir, 'profile.json'), 'utf8'), broken);
+  await assert.rejects(call('setIncludeSecrets', { on: true }), /Corrija o profile/);
+});
+
+test('profile portátil: outra máquina aponta para a pasta copiada e fica com a mesma configuração', async () => {
+  const A = await setup([DL(), GPT()]);
+  const callA = configCaller(A.p);
+  await callA('saveFlow', { flow: { name: 'Revisão', stages: [{ agentIds: [A.ids.GPT] }, { agentIds: [A.ids.Orquestrador], prompt: 'Revise' }] } });
+  await callA('saveSettings', { settings: { idleSeconds: 3 } });
+  await settle(A.p);
+  vscode.__config.idleSeconds = 0.3;
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-copia-'));
+  fs.cpSync(process.env.ORQUESTRADOR_PROFILE_DIR, copy, { recursive: true });
+
+  const B = await setup([]);
+  const callB = configCaller(B.p);
+  // Caminho inexistente e arquivo inválido: erro, nada muda.
+  await assert.rejects(callB('setProfilePath', { path: path.join(copy, 'nao-existe') }), /A pasta não existe/);
+  const invalid = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-ruim-'));
+  fs.writeFileSync(path.join(invalid, 'profile.json'), '{"format":"outra-coisa","version":1}');
+  await assert.rejects(callB('setProfilePath', { path: invalid }), /não é um profile do Orquestrador/);
+  assert.equal(fs.readFileSync(path.join(invalid, 'profile.json'), 'utf8'), '{"format":"outra-coisa","version":1}');
+  assert.equal(B.p.store.list().length, 0);
+  assert.equal((await callB('profileStatus')).isDefault, true);
+
+  // Usuário cancela a confirmação: nada muda.
+  let r = await callB('setProfilePath', { path: copy });
+  assert.equal(r.changed, false);
+  assert.equal(B.p.store.list().length, 0);
+
+  // Confirma: mesma configuração (ids iguais), chaves pedidas.
+  const infos = vscode.__calls.info.length;
+  vscode.__warnAnswers.push('Carregar');
+  r = await callB('setProfilePath', { path: copy });
+  assert.equal(r.changed, true);
+  assert.deepEqual(B.p.store.list(), A.p.store.list());
+  assert.deepEqual(B.p.store.flows(), A.p.store.flows());
+  assert.equal(vscode.__config.idleSeconds, 3);
+  vscode.__config.idleSeconds = 0.3;
+  assert.equal(r.state.profile.dir, path.resolve(copy));
+  assert.ok(r.state.agents.every((a) => a.hasSecret === false), 'chaves não viajam por padrão');
+  await new Promise((res) => setTimeout(res, 20));
+  assert.ok(vscode.__calls.info.slice(infos).some((m) => /falta a chave de "Orquestrador", "GPT"/.test(m)), 'pede as chaves');
+
+  // Alterações em B vão para a pasta apontada.
+  await callB('saveFlow', { flow: { name: 'Só GPT', stages: [{ agentIds: [A.ids.GPT] }] } });
+  await settle(B.p);
+  assert.deepEqual(readProfile(copy).flows.map((f) => f.name), ['Revisão', 'Só GPT']);
+
+  // Pasta sem profile.json: oferece criar; recusado não cria.
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-vazia-'));
+  r = await callB('setProfilePath', { path: empty });
+  assert.equal(r.changed, false);
+  assert.ok(!fs.existsSync(path.join(empty, 'profile.json')));
+  vscode.__warnAnswers.push('Criar profile aqui');
+  r = await callB('setProfilePath', { path: empty });
+  assert.equal(r.changed, true);
+  assert.equal(readProfile(empty).agents.length, 2);
+});
+
+test('incluir chaves no profile: confirmação explícita, levadas para outra máquina e retiradas ao desligar', async () => {
+  const A = await setup([DL()]);
+  const dirA = process.env.ORQUESTRADOR_PROFILE_DIR;
+  const callA = configCaller(A.p);
+  let r = await callA('setIncludeSecrets', { on: true });
+  assert.equal(r.changed, false, 'sem confirmar, não inclui');
+  assert.ok(!fs.readFileSync(path.join(dirA, 'profile.json'), 'utf8').includes(dl.SECRET));
+  assert.match(vscode.__calls.warn.at(-1), /Incluir as chaves de API no profile/);
+
+  vscode.__warnAnswers.push('Incluir chaves');
+  r = await callA('setIncludeSecrets', { on: true });
+  assert.equal(r.changed, true);
+  assert.equal(r.state.profile.includeSecrets, true);
+  let prof = readProfile(dirA);
+  assert.equal(prof.includeSecrets, true);
+  assert.equal(prof.secrets[A.ids.Orquestrador], dl.SECRET);
+
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-copia-'));
+  fs.cpSync(dirA, copy, { recursive: true });
+  const B = await setup([]);
+  const infos = vscode.__calls.info.length;
+  vscode.__warnAnswers.push('Carregar');
+  await configCaller(B.p)('setProfilePath', { path: copy });
+  assert.equal(await B.p.store.getSecret(A.ids.Orquestrador), dl.SECRET);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.ok(!vscode.__calls.info.slice(infos).some((m) => /falta a chave/.test(m)), 'com as chaves, não pede nada');
+
+  // Trocar a chave pela tela atualiza o arquivo.
+  vscode.__inputQueue.push(dl.SECRET + '-x');
+  vscode.__warnAnswers.push('Salvar mesmo assim');
+  await callA('setSecret', { id: A.ids.Orquestrador });
+  await A.p.onSecretChanged(secretKeyFor(A.ids.Orquestrador));
+  await settle(A.p);
+  assert.equal(readProfile(dirA).secrets[A.ids.Orquestrador], dl.SECRET + '-x');
+
+  r = await callA('setIncludeSecrets', { on: false });
+  assert.equal(r.changed, true);
+  prof = readProfile(dirA);
+  assert.equal(prof.includeSecrets, false);
+  assert.equal(prof.secrets, undefined);
+  assert.ok(!fs.readFileSync(path.join(dirA, 'profile.json'), 'utf8').includes(dl.SECRET));
+  assert.equal(await A.p.store.getSecret(A.ids.Orquestrador), dl.SECRET + '-x', 'continua no cofre');
+});
+
 test('log do host sem segredo, chave nem conteúdo', () => {
   const all = vscode.log.lines.join('\n');
   assert.ok(vscode.log.lines.length > 10);
-  for (const s of [dl.SECRET, oa.KEY, 'novo-segredo', 'segredo-antigo', 'Escreva o Terraform', 'Storage Account']) assert.ok(!all.includes(s), s);
+  for (const s of [dl.SECRET, oa.KEY, 'novo-segredo', 'segredo-antigo', 'segredo-errado-123', LONG_KEY, 'Escreva o Terraform', 'Storage Account']) assert.ok(!all.includes(s), s);
 });

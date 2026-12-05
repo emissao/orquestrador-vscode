@@ -84,6 +84,11 @@
     cloud: svgWrap('<path d="M4.5 12.5h7a3 3 0 0 0 .4-6 4 4 0 0 0-7.6 1A2.5 2.5 0 0 0 4.5 12.5z"/>'),
     grip: svgWrap('<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01"/>', 14),
     stop: svgWrap('<rect x="4" y="4" width="8" height="8" rx="1.5"/>'),
+    eye: svgWrap('<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>'),
+    eyeOff: svgWrap('<path d="M2 2l12 12M6.6 6.6a2 2 0 0 0 2.8 2.8M4.3 4.4C2.6 5.5 1.5 8 1.5 8S4 12.5 8 12.5c1.3 0 2.5-.4 3.5-1M7 3.6c.3 0 .7-.1 1-.1 4 0 6.5 4.5 6.5 4.5s-.6 1.1-1.7 2.3"/>'),
+    copy: svgWrap('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'),
+    folder: svgWrap('<path d="M1.5 4.5a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>'),
+    home: svgWrap('<path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/>'),
   };
   const icon = (name) => {
     const s = h('span', { class: 'ic' });
@@ -108,6 +113,8 @@
   let online = true;
   let settingsDraft = null;
   let settingsDirty = false;
+  let profilePathDraft = null; // texto digitado no campo "Caminho do profile"
+  const revealed = {}; // agentId -> { value, timer }: chave visível por 30 s (só no VS Code)
   const byId = (id) => state.agents.find((a) => a.id === id);
 
   const PRESETS = [
@@ -207,7 +214,7 @@
       h(
         'div',
         { class: 'section-head' },
-        h('div', {}, h('h1', {}, 'Agentes'), h('p', { class: 'muted' }, 'Copilot Studio (Direct Line) ou qualquer API compatível com OpenAI. Segredos ficam só no cofre do sistema.')),
+        h('div', {}, h('h1', {}, 'Agentes'), h('p', { class: 'muted' }, `Copilot Studio (Direct Line) ou qualquer API compatível com OpenAI. ${state.profile && state.profile.includeSecrets ? 'Chaves no cofre do sistema e também no profile (legíveis no arquivo).' : 'Chaves ficam só no cofre do sistema.'}`)),
         h('button', { class: 'btn primary', onclick: () => openAgent() }, icon('plus'), 'Novo agente'),
       ),
     );
@@ -239,7 +246,7 @@
     const secret = !a.needsSecret
       ? h('span', { class: 'status ok' }, icon('check'), 'Sem autenticação')
       : a.hasSecret
-        ? h('span', { class: 'status ok' }, icon('lock'), a.kind === 'directline' ? 'Segredo salvo' : 'Chave salva')
+        ? keyRow(a)
         : h('span', { class: 'status warn' }, icon('warn'), a.kind === 'directline' ? 'Falta o segredo' : 'Falta a chave');
     return h(
       'article',
@@ -263,7 +270,7 @@
         'div',
         { class: 'card-actions' },
         h('button', { class: 'btn sm', onclick: () => testAgent(a) }, icon('plug'), 'Testar'),
-        a.needsSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(a) }, icon('key'), a.hasSecret ? 'Trocar segredo' : 'Definir segredo') : null,
+        a.needsSecret && !a.hasSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(a) }, icon('key'), a.kind === 'directline' ? 'Definir segredo' : 'Definir chave') : null,
       ),
     );
   }
@@ -289,12 +296,90 @@
     render();
   }
 
-  async function setSecret(a) {
-    if (!IN_VSCODE) toast('A caixa para digitar o segredo abriu no VS Code — o segredo não passa pelo navegador.');
+  /** Linha da chave: valor mascarado + mostrar/ocultar, copiar, trocar e remover. */
+  function keyRow(a) {
+    const shown = revealed[a.id];
+    const what = a.kind === 'directline' ? 'segredo' : 'chave';
+    const tool = (ic, title, onclick, cls) => h('button', { class: `icon-btn xs${cls ? ' ' + cls : ''}`, title, 'aria-label': title, onclick }, icon(ic));
+    return h(
+      'div',
+      { class: 'key-row' },
+      h('span', { class: 'key-label', title: `${what[0].toUpperCase() + what.slice(1)} salvo no cofre do sistema` }, icon('lock')),
+      h('code', { class: `key-value${shown ? ' shown' : ''}`, 'aria-label': shown ? `${what} visível` : `${what} mascarado` }, shown ? shown.value : a.secretMask || '••••••••'),
+      h(
+        'span',
+        { class: 'key-tools' },
+        IN_VSCODE
+          ? tool(shown ? 'eyeOff' : 'eye', shown ? 'Ocultar' : 'Mostrar (30 s)', () => toggleReveal(a))
+          : tool('eye', 'Para ver a chave, abra esta tela dentro do VS Code', null, 'disabled'),
+        tool('copy', 'Copiar', () => copySecret(a)),
+        tool('edit', `Trocar ${what}`, () => setSecret(a)),
+        tool('trash', `Remover ${what}`, () => clearSecret(a), 'danger'),
+      ),
+    );
+  }
+
+  function hideSecret(id) {
+    const r = revealed[id];
+    if (!r) return;
+    clearTimeout(r.timer);
+    delete revealed[id];
+  }
+
+  async function toggleReveal(a) {
+    if (revealed[a.id]) {
+      hideSecret(a.id);
+      render();
+      return;
+    }
     try {
-      state = await api('setSecret', { id: a.id });
+      const r = await api('revealSecret', { id: a.id });
+      revealed[a.id] = {
+        value: r.value,
+        timer: setTimeout(() => {
+          delete revealed[a.id];
+          render();
+        }, 30000),
+      };
+      render();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function copySecret(a) {
+    try {
+      await api('copySecret', { id: a.id });
+      toast(`Chave de "${a.name}" copiada para a área de transferência.`);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function setSecret(a) {
+    if (!IN_VSCODE) toast('A caixa para digitar a chave abriu no VS Code: a chave não passa pelo navegador.');
+    try {
+      const r = await api('setSecret', { id: a.id });
+      state = r.state;
+      hideSecret(a.id);
       delete tests[a.id];
       render();
+      if (r.outcome === 'saved') toast(`Chave de "${a.name}" salva.`);
+      else if (r.outcome === 'not-saved') toast(`O teste com a nova chave falhou: a chave de "${a.name}" não foi alterada.`, 'error');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function clearSecret(a) {
+    const ok = await confirmDialog(`Remover a chave de "${a.name}"?`, 'Ela é apagada do cofre do sistema (e do profile, se as chaves estiverem nele). O agente para de responder até você informar outra.', 'Remover chave', true);
+    if (!ok) return;
+    try {
+      state = await api('clearSecret', { id: a.id });
+      hideSecret(a.id);
+      delete tests[a.id];
+      render();
+      toast(`Chave de "${a.name}" removida.`);
     } catch (e) {
       toast(e.message, 'error');
     }
@@ -777,7 +862,8 @@
     const s = settingsDraft;
     const dirty = () => (settingsDirty = true);
     const wrap = h('section', { class: 'section narrow' });
-    wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces (configurações globais do VS Code).'))));
+    wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces e ficam salvas no profile.'))));
+    wrap.appendChild(renderProfile());
     const num = (k, label, hint, min) =>
       h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('input', { type: 'number', min: String(min), step: 'any', value: s[k], oninput: (e) => ((s[k] = Number(e.target.value)), dirty()) }), hint ? h('span', { class: 'hint' }, hint) : null);
     const bool = (k, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s[k], onchange: (e) => ((s[k] = e.target.checked), dirty()) }), label);
@@ -840,6 +926,105 @@
       );
     }
     return wrap;
+  }
+
+  /** Bloco "Profile": caminho, status, carregar outra pasta, chaves no arquivo. */
+  function renderProfile() {
+    const pf = state.profile;
+    if (!pf) return h('div');
+    if (profilePathDraft === null) profilePathDraft = pf.dir;
+    const run = async (method, params) => {
+      try {
+        const r = await api(method, params);
+        if (r && r.state) state = r.state;
+        if (r && r.changed) {
+          settingsDraft = null;
+          settingsDirty = false;
+          profilePathDraft = null;
+        }
+        render();
+        if (r && r.message) toast(r.message);
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    const box = h('div', { class: `profile-box${pf.ok ? '' : ' bad'}` });
+    box.append(
+      h('h2', { class: 'group-title first' }, 'Profile'),
+      h('p', { class: 'muted small' }, 'Agentes, fluxos e preferências ficam no profile.json desta pasta. Para levar a configuração a outro computador, copie a pasta e aponte para ela lá.'),
+      pf.ok
+        ? h('div', { class: 'status ok' }, icon('check'), 'Sincronizado com ', h('code', {}, pf.file), pf.updatedAt ? h('span', { class: 'muted' }, ` · ${new Date(pf.updatedAt).toLocaleString('pt-BR')}`) : null)
+        : h('div', { class: 'profile-error', role: 'alert' }, icon('warn'), h('div', {}, h('strong', {}, 'Profile com problema: nada está sendo gravado nele.'), h('span', {}, pf.error))),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', { class: 'label' }, 'Caminho do profile'),
+        h(
+          'div',
+          { class: 'path-row' },
+          h('input', {
+            id: 'f-profile',
+            value: profilePathDraft,
+            spellcheck: 'false',
+            placeholder: pf.defaultDir,
+            oninput: (e) => (profilePathDraft = e.target.value),
+            onkeydown: (e) => e.key === 'Enter' && run('setProfilePath', { path: profilePathDraft }),
+          }),
+          h(
+            'button',
+            {
+              class: 'btn',
+              type: 'button',
+              title: 'Escolher a pasta (abre no VS Code)',
+              onclick: async () => {
+                try {
+                  const r = await api('pickProfileFolder');
+                  if (r.path) {
+                    profilePathDraft = r.path;
+                    render();
+                  }
+                } catch (e) {
+                  toast(e.message, 'error');
+                }
+              },
+            },
+            icon('folder'),
+            'Escolher…',
+          ),
+          h('button', { class: 'btn primary', type: 'button', onclick: () => run('setProfilePath', { path: profilePathDraft }) }, 'Carregar'),
+        ),
+        h('span', { class: 'hint' }, `Aponte para uma pasta com profile.json para carregar toda a configuração dela. Pasta sem profile.json: a extensão oferece criar um. Padrão: ${pf.defaultDir}`),
+      ),
+      h(
+        'div',
+        { class: 'profile-actions' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => run('revealProfile') }, icon('folder'), 'Abrir pasta'),
+        pf.isDefault ? null : h('button', { class: 'btn sm', type: 'button', onclick: () => run('useDefaultProfile') }, icon('home'), 'Usar pasta padrão'),
+      ),
+      h(
+        'label',
+        { class: 'check' },
+        h('input', {
+          type: 'checkbox',
+          checked: !!pf.includeSecrets,
+          disabled: !pf.ok,
+          onchange: (e) => {
+            const on = e.target.checked;
+            e.target.checked = !on; // só muda de verdade se o VS Code confirmar
+            run('setIncludeSecrets', { on });
+          },
+        }),
+        'Incluir chaves de API no profile',
+      ),
+      h(
+        'p',
+        { class: `hint${pf.includeSecrets ? ' warn-text' : ''}` },
+        pf.includeSecrets
+          ? 'Atenção: as chaves estão LEGÍVEIS no profile.json. Quem tiver acesso à pasta (backup, OneDrive, pendrive) tem as chaves.'
+          : 'Desligado (recomendado): as chaves ficam só no cofre do sistema e são pedidas em cada computador.',
+      ),
+    );
+    return box;
   }
 
   // ------------------------------------------------------------------ toast / diálogo

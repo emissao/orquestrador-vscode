@@ -74,6 +74,12 @@
         "icon": "$(type-hierarchy)"
       },
       {
+        "command": "orquestrador.openSettings",
+        "title": "Preferências e profile",
+        "category": "Orquestrador",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "orquestrador.openConfigInBrowser",
         "title": "Abrir configuração no navegador (localhost)",
         "category": "Orquestrador",

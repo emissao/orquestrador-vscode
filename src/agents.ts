@@ -83,6 +83,8 @@ export const LEGACY_SECRET_KEY = 'orquestrador.directLineSecret';
 const AGENTS_KEY = 'orquestrador.agents.v1';
 const SELECTION_KEY = 'orquestrador.selection.v1';
 const FLOWS_KEY = 'orquestrador.flows.v1';
+/** Chaves do globalState que fazem parte do profile. */
+export const PROFILE_STATE_KEYS: readonly string[] = [AGENTS_KEY, SELECTION_KEY, FLOWS_KEY];
 const SECRET_PREFIX = 'orquestrador.agentSecret.';
 
 export const secretKeyFor = (id: string) => SECRET_PREFIX + id;
@@ -232,6 +234,17 @@ export class AgentStore {
     await this.state.update(FLOWS_KEY, this.flows().filter((f) => f.id !== id));
     const sel = this.selection();
     if (sel.flowId === id) await this.setSelection({ ids: sel.ids, mode: sel.mode });
+  }
+
+  /** Troca toda a configuração de uma vez (carga de profile). Os dados já vêm validados. */
+  async replaceAll(data: { agents: AgentConfig[]; flows: Flow[]; selection: Selection }): Promise<void> {
+    await this.state.update(AGENTS_KEY, data.agents);
+    await this.state.update(FLOWS_KEY, data.flows);
+    await this.setSelection(data.selection);
+  }
+
+  async deleteSecret(id: string): Promise<void> {
+    await this.secrets.delete(secretKeyFor(id));
   }
 
   getSecret(id: string): Thenable<string | undefined> {

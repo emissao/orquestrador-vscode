@@ -315,3 +315,33 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .modal { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; box-shadow: var(--shadow); }
 .modal h3 { margin-bottom: 6px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+/* ---- chave do agente */
+.key-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.key-label { display: inline-flex; color: var(--ok); }
+.key-value {
+  flex: 1; min-width: 0; padding: 2px 6px; border-radius: 5px; font-size: 0.86em; letter-spacing: 0.02em;
+  background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.key-value.shown { white-space: normal; word-break: break-all; border-color: var(--warn); }
+.key-tools { display: inline-flex; flex: none; }
+.icon-btn.disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ---- profile */
+.profile-box { padding: 4px 16px 6px; margin-bottom: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.profile-box.bad { border-color: var(--danger); }
+.profile-box .status { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 14px; }
+.profile-box .status code { font-size: 0.92em; word-break: break-all; }
+.group-title.first { margin-top: 12px; }
+.muted.small { font-size: 0.88em; margin: 0 0 10px; }
+.profile-error {
+  display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; margin: 4px 0 14px; border-radius: 8px; color: var(--fg);
+  background: color-mix(in srgb, var(--danger) 12%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent);
+}
+.profile-error .ic { color: var(--danger); flex: none; }
+.profile-error strong, .profile-error span { display: block; }
+.profile-error span { font-size: 0.9em; word-break: break-word; }
+.path-row { display: flex; gap: 6px; }
+.path-row input { flex: 1; min-width: 0; }
+.profile-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.warn-text { color: var(--warn); font-weight: 600; }
