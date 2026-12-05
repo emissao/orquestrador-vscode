@@ -135,13 +135,16 @@
     else main.appendChild(renderSettings());
 
     app.textContent = '';
+    // append() converte null em texto "null": filtra antes.
     app.append(
-      renderHeader(),
-      online ? null : h('div', { class: 'offline' }, icon('warn'), 'Sem conexão com o VS Code. Se ele foi fechado, reabra e use "Orquestrador: Abrir configuração no navegador".'),
-      main,
-      drawer && drawer.kind === 'agent' ? renderAgentDrawer() : null,
-      toastEl,
-      modalRoot,
+      ...[
+        renderHeader(),
+        online ? null : h('div', { class: 'offline' }, icon('warn'), 'Sem conexão com o VS Code. Se ele foi fechado, reabra e use "Orquestrador: Abrir configuração no navegador".'),
+        main,
+        drawer && drawer.kind === 'agent' ? renderAgentDrawer() : null,
+        toastEl,
+        modalRoot,
+      ].filter(Boolean),
     );
   }
 

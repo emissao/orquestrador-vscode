@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-12-05
+
+### Correções
+- Tela de configuração (no VS Code e no navegador) mostrava o texto "null" acima e abaixo do conteúdo.
+
 ## 2.0.0 — 2026-12-05
 
 ### Novidades
