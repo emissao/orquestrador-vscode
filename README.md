@@ -52,10 +52,10 @@ O segredo é como uma senha que deixa a extensão conversar com o seu agente.
 3. Escolha o tipo **Copilot Studio**.
 4. Em **Nome**, escreva como quer chamar o agente (ex.: `Orquestrador`).
 5. Não mexa no **Endpoint**. Clique em **Adicionar agente**.
-6. Uma caixa de senha aparece **no topo do VS Code**. Cole o segredo (`Ctrl+V`) e aperte **Enter**.
+6. Uma caixa de senha aparece **no topo do VS Code**. Cole o segredo (`Ctrl+V`) e aperte **Enter**. A extensão testa o segredo antes de salvar.
 7. No cartão do agente, clique em **Testar**.
 
-✅ **Deu certo se** aparecer **"Conectado"** em verde.
+✅ **Deu certo se** aparecer **"Conectado"** em verde. O segredo aparece no cartão **mascarado** (só o começo e o fim).
 
 <details>
 <summary><b>Quer cadastrar OpenAI, Azure OpenAI ou Ollama?</b> (clique para abrir)</summary>
@@ -75,6 +75,7 @@ Opcional: em **Instruções do sistema** você pode escrever como o agente deve 
 2. Escreva a pergunta na caixa de baixo e aperte **Enter**.
 3. Enquanto o agente pensa, aparece **"Pensando…"** com um relógio. Para desistir, clique em **Parar**.
 4. A resposta chega com títulos, tabelas e código colorido. Em cima dela aparecem os **especialistas** que o Orquestrador consultou e o **tempo** que levou.
+5. Se o agente mandar **arquivos** (por exemplo `main.tf`, `README.md`), eles aparecem numa lista logo abaixo da resposta. Clique em **Abrir** para ver no editor, **Salvar** para gravar um, ou **Salvar todos** para escolher uma pasta e gravar todos de uma vez. Se já existir arquivo com o mesmo nome, a extensão pergunta antes de substituir.
 
 > Para pular linha sem enviar: **`Shift+Enter`**. Para repetir a última pergunta: seta **`↑`** com a caixa vazia.
 
@@ -128,6 +129,9 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 | Mandar um arquivo (PDF, Word, planilha, imagem) | Clique no **clipe 📎** ao lado da caixa (até 15 MB por arquivo). |
 | Mandar o arquivo que estou editando | Clique no botão **`</>`** ao lado do clipe. Se tiver texto selecionado, vai só a seleção. |
 | Copiar código ou a resposta | Botões **Copiar**, **Copiar código** e **Copiar resposta**. |
+| Guardar os arquivos que o agente mandou | Na lista abaixo da resposta: **Abrir**, **Salvar** ou **Salvar todos**. |
+| Ver, copiar, trocar ou apagar uma chave | Na configuração, no cartão do agente, ao lado da chave mascarada: 👁 **Mostrar** (30 s), **Copiar**, ✏️ **Trocar**, 🗑️ **Remover**. |
+| Abrir a pasta do profile | Configuração → **Preferências** → **Abrir pasta**. |
 | Começar do zero | Botão **`+`** no topo do chat (**Nova conversa**). |
 | Configurar pelo navegador | Na tela de configuração, **Abrir no navegador**. Abre em `http://127.0.0.1:47615`, só no seu computador. |
 
@@ -136,7 +140,12 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 | O que aparece | O que fazer |
 |---|---|
 | O ícone não aparece | `Ctrl+Shift+P` → **Reload Window**. |
-| **Segredo recusado** / **Chave recusada** | O segredo pode ter sido trocado no Copilot Studio. Copie de novo (Passo 3) e, na configuração, clique em **Trocar segredo**. |
+| **Segredo recusado** / **Chave recusada** | O segredo pode ter sido trocado no Copilot Studio. Copie de novo (Passo 3) e, na configuração, clique no **lápis** ✏️ ao lado da chave do agente. |
+| "O teste com a nova chave falhou" | A chave antiga continua valendo. Confira se copiou a chave inteira. Só use **Salvar mesmo assim** se tiver certeza (por exemplo, sem internet no momento). |
+| **Mostrar** a chave está apagado | Por segurança, a chave só aparece na configuração aberta **dentro do VS Code**, não no navegador. **Copiar** funciona nos dois. |
+| **Profile com problema** em Preferências | O `profile.json` está com erro (a mensagem diz a linha) ou a pasta sumiu. Corrija o arquivo ou aponte para outra pasta: enquanto isso a extensão não grava nada nele. |
+| "Falta a chave de …" depois de carregar um profile | Normal: as chaves não vão no profile. Clique em **Informar agora** e cole cada uma. |
+| Um arquivo do agente aparece com aviso e **Abrir link** | O download falhou (o motivo aparece ao lado). **Abrir link** tenta pelo navegador. |
 | Quero editar ou apagar um agente/fluxo | Na configuração, use o **lápis** ✏️ ou a **lixeira** 🗑️ no canto de cima do cartão. |
 | **Sem conexão** | Confira internet, VPN e proxy da empresa. |
 | **Sem resposta** depois de muito tempo | Clique em **Tentar de novo**. Se o agente for lento mesmo, aumente o **Tempo máximo** em **Preferências**. |
@@ -171,17 +180,19 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 Toda a configuração fica numa pasta de **profile** (por padrão `C:\Users\<você>\.orquestrador`), num arquivo `profile.json` legível. A pasta tem um `LEIA-ME.md` que explica o formato.
 
 1. Copie a pasta do profile para o outro computador (pendrive, rede, OneDrive…).
-2. Lá, instale o `.vsix` e abra **Configurar agentes** → **Preferências** → **Caminho do profile**.
+2. Lá, instale o `.vsix`, abra a configuração (engrenagem no chat, ou `Ctrl+Shift+P` → **Orquestrador: Preferências e profile**) e vá em **Preferências** → **Caminho do profile**.
 3. Aponte para a pasta copiada (**Escolher…**) e clique em **Carregar**. Confirme.
 4. A extensão pede a chave de cada agente. As chaves não vão no profile, a menos que você tenha ligado **Incluir chaves de API no profile**.
 
-Enquanto a extensão estiver apontada para uma pasta, o que você muda na tela é gravado no `profile.json`, e o que muda no arquivo (à mão ou por sincronização) é carregado. Se o caminho não existir ou o arquivo estiver inválido, a extensão mostra o erro e não grava nada.
+Enquanto a extensão estiver apontada para uma pasta, o que você muda na tela é gravado no `profile.json`, e o que muda no arquivo (à mão ou por sincronização) é carregado. Se o caminho não existir ou o arquivo estiver inválido, a extensão mostra o erro e não grava nada. Se a pasta não tiver `profile.json`, ela pergunta se deve criar um ali com a configuração atual.
+
+Quer as chaves no profile também? Em **Preferências**, ligue **Incluir chaves de API no profile** e confirme. ⚠️ Elas ficam **legíveis** no arquivo: qualquer pessoa ou serviço com acesso à pasta (backup, OneDrive, pendrive) passa a ter as chaves.
 
 ## Atualizar ou desinstalar
 
-- **Atualizar:** baixe o `.vsix` novo em **[Releases](../../releases/latest)** e repita o **Passo 2**. Seus agentes, fluxos e segredos continuam lá.
+- **Atualizar:** baixe o `.vsix` novo em **[Releases](../../releases/latest)** e repita o **Passo 2**. Seus agentes, fluxos, segredos e o profile continuam lá.
 - **Qual versão eu tenho?** `Ctrl+Shift+X` → procure **Orquestrador**: o número aparece ao lado do nome.
-- **Desinstalar:** `Ctrl+Shift+X` → procure **Orquestrador** → engrenagem → **Uninstall**. Para apagar os segredos antes, use `Ctrl+Shift+P` → **Orquestrador: Apagar segredo/chave de um agente**.
+- **Desinstalar:** `Ctrl+Shift+X` → procure **Orquestrador** → engrenagem → **Uninstall**. Para apagar os segredos antes, use **Remover** ao lado da chave de cada agente (ou `Ctrl+Shift+P` → **Orquestrador: Apagar segredo/chave de um agente**). A pasta do profile (`C:\Users\<você>\.orquestrador`) não é apagada: guarde-a para reinstalar depois ou apague à mão.
 
 ---
 
