@@ -5,7 +5,7 @@
  * Regra de ouro: nenhuma mensagem de erro daqui inclui valores do arquivo (só nomes de campo,
  * posição e nomes de agente), porque o arquivo pode conter chaves de API.
  */
-import { AgentConfig, convertLegacyAgents, Flow, LegacyAgentConfig, normalizeAgentExtras, ProviderConfig, Selection } from './agents';
+import { AgentConfig, convertLegacyAgents, Flow, LegacyAgentConfig, normalizeAgentExtras, normalizeStages, ProviderConfig, Selection } from './agents';
 import { normalizeProvider } from './providers/config';
 
 export const PROFILE_FORMAT = 'orquestrador-profile';
@@ -164,11 +164,18 @@ function validate(raw: Record<string, unknown>): ProfileData {
         for (const aid of st.agentIds) {
           if (typeof aid !== 'string' || !ids.has(aid)) throw new ProfileError(`profile.json: a etapa ${k + 1} do fluxo "${name}" cita um agente que não existe.`);
         }
+        if (st.name !== undefined && typeof st.name !== 'string') throw new ProfileError(`profile.json: "name" da etapa ${k + 1} do fluxo "${name}" precisa ser texto.`);
         const prompt = typeof st.prompt === 'string' && st.prompt.trim() ? st.prompt.trim() : undefined;
-        return { agentIds: [...new Set(st.agentIds as string[])], ...(prompt ? { prompt } : {}) };
+        return { ...(st.name ? { name: st.name as string } : {}), agentIds: [...new Set(st.agentIds as string[])], ...(prompt ? { prompt } : {}) };
       });
+      let named;
+      try {
+        named = normalizeStages(stages);
+      } catch (e) {
+        throw new ProfileError(`profile.json: fluxo "${name}": ${(e as Error).message}`);
+      }
       const description = typeof f.description === 'string' && f.description.trim() ? f.description.trim() : undefined;
-      flows.push({ id, name, ...(description ? { description } : {}), stages });
+      flows.push({ id, name, ...(description ? { description } : {}), stages: named });
     });
   }
 
@@ -354,7 +361,7 @@ Se o arquivo ficar inválido, a extensão avisa e não grava nada até ele ser c
 | \`settings\` | Preferências: \`endpoint\`, \`userId\`, \`timeoutSeconds\`, \`idleSeconds\`, \`discardGreeting\`, \`chainPrompt\`, \`typingAnimation\`, \`configPort\`. |
 | \`providers\` | Provedores de IA (onde conectar): \`id\`, \`name\`, \`kind\` (\`"openai-compatible"\`, \`"ollama"\`, \`"anthropic"\` ou \`"directline"\`), \`baseUrl\`. Opcionais: \`auth\` (\`"bearer"\`, \`"api-key"\`, \`"none"\`), \`defaultModel\`, \`headers\` (sem chaves), \`stream\`. Direct Line: \`userId\`, \`discardGreeting\`. |
 | \`agents\` | Agentes: \`id\`, \`name\`, \`color\` (0–7), \`providerId\` e, fora do Direct Line, \`model\` (vazio = padrão do provedor), \`systemPrompt\`, \`temperature\` (0–2) e \`maxTokens\`. \`fallbacks\`: até 3 alternativas \`{ "providerId", "model" }\`, usadas em ordem se o principal falhar por tempo, rede, 429 ou 5xx. |
-| \`flows\` | Fluxos: \`id\`, \`name\`, \`description\`, \`stages\` (cada etapa: \`agentIds\` e \`prompt\` opcional). |
+| \`flows\` | Fluxos: \`id\`, \`name\`, \`description\`, \`stages\` (cada etapa: \`name\` único, \`agentIds\` e \`prompt\` opcional com \`{{input}}\`, \`{{previous.output}}\`, \`{{steps.NOME.output}}\`). |
 | \`selection\` | O que está selecionado no chat: \`ids\`, \`mode\` (\`"parallel"\` ou \`"chain"\`), \`flowId\`. |
 | \`includeSecrets\` | \`false\` (padrão): as chaves ficam só no cofre do sistema de cada computador. |
 | \`secrets\` | Só com \`includeSecrets: true\`: \`{ "id do provedor": "chave" }\`. |

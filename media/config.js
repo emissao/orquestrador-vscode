@@ -1100,7 +1100,7 @@
       error: '',
       active: 0,
       draft: f
-        ? { id: f.id, name: f.name, description: f.description || '', stages: f.stages.map((s) => ({ agentIds: [...s.agentIds], prompt: s.prompt || '' })) }
+        ? { id: f.id, name: f.name, description: f.description || '', stages: f.stages.map((s) => ({ name: s.name || '', agentIds: [...s.agentIds], prompt: s.prompt || '' })) }
         : { name: '', description: '', stages: [{ agentIds: [], prompt: '' }] },
     };
     tab = 'flows';
@@ -1225,7 +1225,16 @@
         'div',
         { class: 'stage-head' },
         h('span', { class: 'stage-num' }, i + 1),
-        h('strong', {}, `Etapa ${i + 1}`),
+        h('input', {
+          class: 'stage-name',
+          value: st.name || '',
+          placeholder: `etapa${i + 1}`,
+          maxlength: '32',
+          title: 'Nome da etapa: outras etapas usam {{steps.NOME.output}} para ler a resposta dela.',
+          'aria-label': `Nome da etapa ${i + 1}`,
+          oninput: (e) => (st.name = e.target.value),
+          onchange: () => render(),
+        }),
         st.agentIds.length > 1 ? h('span', { class: 'pill par' }, 'paralelo') : null,
         h('span', { class: 'spacer' }),
         h('button', { class: 'icon-btn xs', title: 'Mover para a esquerda', disabled: i === 0, onclick: () => swapStages(i, i - 1) }, icon('left')),
@@ -1258,14 +1267,42 @@
       col.appendChild(h('div', { class: 'stage-note' }, 'Recebe a pergunta do chat.'));
     } else {
       const det = h('details', { class: 'stage-prompt', open: !!st.prompt });
+      const ta = h('textarea', { rows: '5', placeholder: state.settings.chainPrompt || '', oninput: (e) => (st.prompt = e.target.value) }, st.prompt || '');
+      const insert = (v) => {
+        const a = ta.selectionStart ?? ta.value.length;
+        ta.value = ta.value.slice(0, a) + v + ta.value.slice(ta.selectionEnd ?? a);
+        st.prompt = ta.value;
+        ta.focus();
+        ta.selectionStart = ta.selectionEnd = a + v.length;
+      };
+      const vars = [
+        ['{{input}}', 'Pergunta do usuário'],
+        ['{{previous.output}}', 'Resposta da etapa anterior'],
+        ...d.stages.slice(0, i).map((p, k) => {
+          const n = stepSlug(p.name) || `etapa${k + 1}`;
+          return [`{{steps.${n}.output}}`, `Resposta da etapa ${k + 1}`];
+        }),
+      ];
       det.append(
         h('summary', {}, st.prompt ? 'Instrução personalizada' : 'Instrução (padrão)'),
-        h('textarea', { rows: '5', placeholder: state.settings.chainPrompt || '', oninput: (e) => (st.prompt = e.target.value) }, st.prompt || ''),
-        h('span', { class: 'hint' }, 'Variáveis: {pergunta}, {agente}, {resposta}. Vazio = padrão de Preferências.'),
+        ta,
+        h('div', { class: 'var-chips' }, ...vars.map(([v, t]) => h('button', { type: 'button', class: 'var-chip', title: `${t} — clique para inserir`, onclick: () => insert(v) }, v))),
+        h('span', { class: 'hint' }, 'Clique numa variável para inserir. Vazio = instrução padrão de Preferências.'),
       );
       col.appendChild(det);
     }
     return col;
+  }
+
+  /** Mesmo slug do host (flowTemplate.ts): "Revisão Final" -> "revisao-final". */
+  function stepSlug(s) {
+    return (s || '')
+      .normalize('NFD')
+      .replace(/\p{M}+/gu, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
   }
 
   function parseDrag(e) {
@@ -1336,7 +1373,7 @@
         { class: 'field' },
         h('span', { class: 'label' }, 'Instrução padrão entre etapas'),
         h('textarea', { rows: '6', oninput: (e) => ((s.chainPrompt = e.target.value), dirty()) }, s.chainPrompt || ''),
-        h('span', { class: 'hint' }, 'Usada no modo "Em sequência" e nas etapas de fluxo sem instrução própria. Variáveis: {pergunta}, {agente}, {resposta}.'),
+        h('span', { class: 'hint' }, 'Usada no modo "Em sequência" e nas etapas de fluxo sem instrução própria. Variáveis: {{input}} (pergunta), {{previous.output}} (resposta anterior), {{previous.agents}} (quem respondeu).'),
       ),
       h('h2', { class: 'group-title' }, 'Digitação assistida'),
       bool('typingAnimation', 'Mostrar o efeito de digitação no editor (desligado = insere de uma vez)'),

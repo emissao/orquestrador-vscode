@@ -11,6 +11,7 @@ import { acceptsAttachment, AIProvider } from './providers/types';
 import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
+import { defaultStepName, renderTemplate, StepOutput, TemplateContext } from './flowTemplate';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
 import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
@@ -20,7 +21,7 @@ const MAX_HISTORY = 300;
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const MAX_INLINE_CONTEXT = 24_000;
 export const DEFAULT_CHAIN_PROMPT =
-  'Pergunta original do usuário:\n{pergunta}\n\nResposta do agente {agente}:\n{resposta}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.';
+  'Pergunta original do usuário:\n{{input}}\n\nResposta do agente {{previous.agents}}:\n{{previous.output}}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.';
 
 type Role = 'user' | 'bot' | 'notice' | 'error' | 'group';
 type GroupMode = 'single' | 'parallel' | 'chain' | 'flow';
@@ -82,6 +83,8 @@ interface StoredFile {
 interface AgentOutput {
   text: string;
   files: DirectLineAttachment[];
+  /** Metadados para o log de fluxo (sem conteúdo). */
+  meta?: { elapsedMs: number; model?: string; via?: string; fallback: boolean; usage?: Usage };
 }
 
 interface IncomingAttachment {
@@ -142,6 +145,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly ctx: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
+    /** Canal "Orquestrador · Fluxos": só eventos (etapa, agente, modelo, tempo, tokens), nunca conteúdo. */
+    private readonly flowLog: Pick<vscode.LogOutputChannel, 'info' | 'warn'> = log,
   ) {
     // Toda mudança de agentes/fluxos/seleção é refletida no profile ativo.
     const state = ctx.globalState;
@@ -487,17 +492,43 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const gen = this.generation;
     this.setBusy(true);
     try {
-      let prev: Array<{ name: string } & AgentOutput> = [];
+      const steps = new Map<string, StepOutput>();
+      let previous: StepOutput | undefined;
+      let prevFiles: DirectLineAttachment[] = [];
+      const runId = groupId.slice(-6);
+      const flowRun = plan.mode === 'flow' || plan.mode === 'chain';
+      if (flowRun) this.flowLog.info(`run ${runId} início: ${plan.flowName ? `fluxo "${plan.flowName}"` : 'cadeia'}, ${plan.stages.length} etapa(s)`);
+      const runStarted = Date.now();
       for (let i = 0; i < plan.stages.length; i++) {
         const st = plan.stages[i];
         // Arquivos de uma etapa seguem como anexos para a próxima.
-        const input = i === 0 ? payload : { text: this.stageText(payload.text, prev, st.prompt), files: prev.flatMap((o) => o.files), forwarded: true };
+        const input =
+          i === 0
+            ? payload
+            : { text: this.stageText({ question: payload.text, previous, steps }, st.prompt), files: prevFiles, forwarded: true };
         const outs = await Promise.all(st.agents.map((a) => this.runAgent(groupId, a, input, gen, i)));
         if (gen !== this.generation) return;
-        prev = st.agents
+        if (flowRun) {
+          st.agents.forEach((a, k) => {
+            const o = outs[k];
+            const prov = this.store.providerOf(a);
+            const where = `run ${runId} etapa ${i + 1} "${st.name}" · ${a.name} · ${prov?.name ?? '?'}`;
+            if (!o?.meta) return this.flowLog.warn(`${where}: falhou`);
+            const m = o.meta;
+            const tokens = m.usage ? ` · tokens ${m.usage.inputTokens ?? '?'}→${m.usage.outputTokens ?? '?'}` : '';
+            this.flowLog.info(
+              `${where}${m.model ? ` · modelo ${m.model}` : ''} · ${(m.elapsedMs / 1000).toFixed(1)}s${tokens}${m.fallback ? ` · alternativa ${m.via}` : ''}`,
+            );
+          });
+        }
+        const done = st.agents
           .map((a, k) => ({ name: a.name, text: outs[k]?.text ?? '', files: outs[k]?.files ?? [] }))
           .filter((o) => o.text || o.files.length);
-        if (!prev.length && i < plan.stages.length - 1) {
+        previous = { name: st.name, agents: done.map((o) => ({ name: o.name, text: o.text, files: o.files.map((f) => f.name) })) };
+        steps.set(st.name, previous);
+        prevFiles = done.flatMap((o) => o.files);
+        if (!done.length && i < plan.stages.length - 1) {
+          if (flowRun) this.flowLog.warn(`run ${runId} interrompido na etapa ${i + 1}: nenhuma resposta`);
           for (let j = i + 1; j < plan.stages.length; j++) {
             for (const rest of plan.stages[j].agents) {
               this.post({ type: 'slotStatus', groupId, agentId: rest.id, stage: j, status: 'skipped' });
@@ -507,42 +538,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           break;
         }
       }
+      if (flowRun) this.flowLog.info(`run ${runId} fim · ${((Date.now() - runStarted) / 1000).toFixed(1)}s`);
     } finally {
       if (gen === this.generation) this.setBusy(false);
     }
   }
 
   /** Converte a seleção atual (agentes + modo, ou fluxo) em etapas. */
-  private plan(): { mode: GroupMode; flowName?: string; stages: Array<{ agents: AgentConfig[]; prompt?: string }> } | undefined {
+  private plan(): { mode: GroupMode; flowName?: string; stages: Array<{ name: string; agents: AgentConfig[]; prompt?: string }> } | undefined {
     const sel = this.store.selection();
     if (sel.flowId) {
       const flow = this.store.flow(sel.flowId);
       if (flow) {
         const stages = flow.stages
-          .map((st) => ({ agents: st.agentIds.map((id) => this.store.get(id)).filter((a): a is AgentConfig => !!a), prompt: st.prompt }))
+          .map((st, i) => ({
+            name: st.name || defaultStepName(i),
+            agents: st.agentIds.map((id) => this.store.get(id)).filter((a): a is AgentConfig => !!a),
+            prompt: st.prompt,
+          }))
           .filter((st) => st.agents.length);
         if (stages.length) return { mode: 'flow', flowName: flow.name, stages };
       }
     }
     const agents = sel.ids.map((id) => this.store.get(id)).filter((a): a is AgentConfig => !!a);
     if (!agents.length) return undefined;
-    if (agents.length === 1) return { mode: 'single', stages: [{ agents }] };
-    if (sel.mode === 'chain') return { mode: 'chain', stages: agents.map((a) => ({ agents: [a] })) };
-    return { mode: 'parallel', stages: [{ agents }] };
+    if (agents.length === 1) return { mode: 'single', stages: [{ name: defaultStepName(0), agents }] };
+    if (sel.mode === 'chain') return { mode: 'chain', stages: agents.map((a, i) => ({ name: defaultStepName(i), agents: [a] })) };
+    return { mode: 'parallel', stages: [{ name: defaultStepName(0), agents }] };
   }
 
-  private stageText(question: string, prev: Array<{ name: string } & AgentOutput>, prompt?: string): string {
+  private stageText(ctx: TemplateContext, prompt?: string): string {
     const tpl = prompt || vscode.workspace.getConfiguration('orquestrador').get<string>('chainPrompt') || DEFAULT_CHAIN_PROMPT;
-    const withFiles = (o: AgentOutput) =>
-      o.files.length ? `${o.text}${o.text ? '\n\n' : ''}(Arquivos da resposta, anexados: ${o.files.map((f) => f.name).join(', ')})` : o.text;
-    const answer = prev.length === 1 ? withFiles(prev[0]) : prev.map((o) => `### ${o.name}\n${withFiles(o)}`).join('\n\n');
-    const names = prev.map((o) => o.name).join(', ');
-    // Função como substituto: evita que "$&" etc. dentro das respostas sejam interpretados.
-    return tpl
-      .replace(/\{pergunta\}/g, () => question)
-      .replace(/\{agente\}/g, () => names)
-      .replace(/\{resposta\}/g, () => answer);
+    return renderTemplate(tpl, ctx);
   }
+
 
   /** Roda um agente dentro de um grupo. Devolve texto e arquivos, ou undefined se falhou/cancelou. */
   private async runAgent(groupId: string, agent: AgentConfig, inputIn: RunInput, gen: number, stage = 0): Promise<AgentOutput | undefined> {
@@ -626,7 +655,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ...(servedBy && this.store.providerOf(agent)?.kind !== 'directline' ? { via: servedBy.label } : {}),
         ...(r.usage ? { usage: r.usage } : {}),
       });
-      return { text: r.text, files: files?.forward ?? [] };
+      return {
+        text: r.text,
+        files: files?.forward ?? [],
+        meta: { elapsedMs: Date.now() - started, model: r.model, via: servedBy?.label, fallback: !!servedBy && servedBy.index > 0, usage: r.usage },
+      };
     } catch (e) {
       clearTimeout(pendingPartial);
       if (gen === this.generation) await this.handleError(e, groupId, agent, started, stage);

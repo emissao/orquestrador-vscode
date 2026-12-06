@@ -73,7 +73,7 @@ test('migração v1 → v2: cada agente vira provedor p-<id> + agente; chaves ac
   assert.deepEqual(p.agents[1], { id: 'a2', name: 'GPT', color: 1, providerId: 'p-a2', model: 'gpt-x' });
   assert.deepEqual(p.agents[0], { id: 'a1', name: 'Orquestrador', color: 0, providerId: 'p-a1' });
   assert.deepEqual(p.secrets, { 'p-a2': SECRET });
-  assert.deepEqual(p.flows, base().flows, 'fluxos e seleção usam os mesmos ids de agente');
+  assert.deepEqual(p.flows, [{ id: 'f1', name: 'Revisão', stages: [{ name: 'etapa1', agentIds: ['a2'] }, { name: 'etapa2', agentIds: ['a1'], prompt: 'Revise' }] }], 'fluxos e seleção usam os mesmos ids de agente');
   const out = JSON.parse(serializeProfile(p));
   assert.equal(out.version, 2);
   assert.equal(out.migratedFrom, undefined, 'campo interno não vai para o arquivo');

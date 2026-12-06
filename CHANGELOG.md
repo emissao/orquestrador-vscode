@@ -18,6 +18,10 @@
 - **Alternativas (fallback)**: até 3 provedor + modelo por agente, usados em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa. O chat avisa quando quem respondeu foi uma alternativa, e o log registra cada troca.
 - Abaixo de cada resposta de API aparece quem respondeu (provedor · modelo) e os tokens usados, quando a API informa.
 - **Servidor de IA**: em Preferências, o comando que sobe o seu servidor local (padrão: `omniroute serve --no-open --no-tray --port 20128`) e o botão **Iniciar no terminal**, que roda o comando num terminal do VS Code. Também pelo comando *Orquestrador: Iniciar servidor de IA no terminal*. Pela página no navegador, o VS Code pede confirmação antes.
+- **Etapas com nome nos fluxos**: cada etapa tem um nome (padrão `etapa1`, `etapa2`…) e a instrução pode ler a resposta de qualquer etapa anterior com `{{steps.NOME.output}}`. Outras variáveis: `{{input}}` (pergunta), `{{previous.output}}` (resposta anterior), `{{previous.agents}}` e `{{steps.NOME.agents}}`. Os antigos `{pergunta}`, `{agente}` e `{resposta}` continuam valendo. No editor de fluxos, as variáveis disponíveis aparecem como botões que inserem o texto.
+- Ao salvar, o fluxo é conferido: nome de etapa repetido, variável desconhecida ou referência a uma etapa que ainda não rodou são recusados com a etapa indicada.
+- Novo canal de saída **Orquestrador · Fluxos**: registra cada execução (etapa, agente, provedor, modelo, tempo, tokens, alternativa usada), sem nenhum texto da pergunta ou das respostas.
+- O `profile.json` ganha validação no editor (JSON Schema): autocompletar e avisos ao editar à mão.
 
 ### Mudanças
 - As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.

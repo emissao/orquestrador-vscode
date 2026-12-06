@@ -104,11 +104,11 @@ test('fluxos e remoção em cascata (seleção e etapas)', async () => {
   const b = await s.save({ name: 'B', providerId: p.id });
   assert.ok(isSecretKey(secretKeyFor(p.id)) && isSecretKey('orquestrador.agentSecret.x') && isSecretKey(LEGACY_SECRET_KEY) && !isSecretKey('outra.coisa'));
   const f = await s.saveFlow({ name: 'F', stages: [{ agentIds: [a.id] }, { agentIds: [a.id, b.id, a.id], prompt: ' P ' }] });
-  assert.deepEqual(f.stages, [{ agentIds: [a.id] }, { agentIds: [a.id, b.id], prompt: 'P' }]);
+  assert.deepEqual(f.stages, [{ name: 'etapa1', agentIds: [a.id] }, { name: 'etapa2', agentIds: [a.id, b.id], prompt: 'P' }]);
   await s.setSelection({ ids: [a.id, b.id], mode: 'parallel', flowId: f.id });
   assert.equal(s.selection().flowId, f.id);
   await s.remove(a.id);
-  assert.deepEqual(s.flow(f.id).stages, [{ agentIds: [b.id], prompt: 'P' }], 'etapa 1 ficou vazia e saiu');
+  assert.deepEqual(s.flow(f.id).stages, [{ name: 'etapa2', agentIds: [b.id], prompt: 'P' }], 'etapa 1 ficou vazia e saiu');
   assert.deepEqual(s.selection().ids, [b.id]);
   await s.removeFlow(f.id);
   assert.equal(s.selection().flowId, undefined);

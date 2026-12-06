@@ -5,10 +5,12 @@ import { isSecretKey } from './agents';
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // Só eventos (status HTTP, tempos, erros) — nunca conteúdo, token ou segredo.
   const log = vscode.window.createOutputChannel('Orquestrador', { log: true });
-  const provider = new ChatViewProvider(context, log);
+  const flowLog = vscode.window.createOutputChannel('Orquestrador · Fluxos', { log: true });
+  const provider = new ChatViewProvider(context, log, flowLog);
 
   context.subscriptions.push(
     log,
+    flowLog,
     { dispose: () => provider.dispose() },
     vscode.window.registerWebviewViewProvider('orquestrador.chat', provider, {
       webviewOptions: { retainContextWhenHidden: true },

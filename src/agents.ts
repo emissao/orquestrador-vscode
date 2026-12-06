@@ -6,6 +6,7 @@
 import type { BotFile, BotMessage, DirectLineAttachment, SendCallbacks as DLCallbacks } from './directline';
 import { needsProviderSecret, normalizeProvider, ProviderConfig } from './providers/config';
 import type { AuthMode, Usage } from './providers/types';
+import { stepNames, validateFlowTemplates } from './flowTemplate';
 
 export type { ProviderConfig } from './providers/config';
 export type RunMode = 'parallel' | 'chain';
@@ -100,9 +101,20 @@ export interface Selection {
 }
 
 export interface FlowStage {
+  /** Nome único no fluxo (slug), usado em {{steps.NOME.output}}. Ausente em dados antigos = etapaN. */
+  name?: string;
   agentIds: string[];
-  /** Instrução opcional desta etapa (usa {pergunta}, {agente}, {resposta}); vazio = padrão. */
+  /** Instrução opcional desta etapa (variáveis em flowTemplate.ts); vazio = padrão. */
   prompt?: string;
+}
+
+/** Etapas com nome garantido e referências válidas. Lança Error com mensagem para o usuário. */
+export function normalizeStages(stages: FlowStage[]): Array<FlowStage & { name: string }> {
+  const names = stepNames(stages.map((s) => s.name));
+  const out = stages.map((s, i) => ({ ...s, name: names[i] }));
+  const err = validateFlowTemplates(out);
+  if (err) throw new Error(err);
+  return out;
 }
 
 export interface Flow {
@@ -335,13 +347,15 @@ export class AgentStore {
       throw new Error(`Já existe um fluxo chamado "${name}".`);
     }
     const valid = new Set(this.list().map((a) => a.id));
-    const stages = (input.stages ?? [])
+    const picked = (input.stages ?? [])
       .map((st) => ({
+        ...(typeof st.name === 'string' && st.name.trim() ? { name: st.name } : {}),
         agentIds: [...new Set((st.agentIds ?? []).filter((id) => valid.has(id)))],
         ...(st.prompt && st.prompt.trim() ? { prompt: st.prompt.trim() } : {}),
       }))
       .filter((st) => st.agentIds.length);
-    if (!stages.length) throw new Error('Adicione pelo menos um agente a uma etapa.');
+    if (!picked.length) throw new Error('Adicione pelo menos um agente a uma etapa.');
+    const stages = normalizeStages(picked);
     const existing = input.id ? flows.find((f) => f.id === input.id) : undefined;
     const flow: Flow = {
       id: existing?.id ?? this.newId(),

@@ -35,7 +35,7 @@ async function setup(agents = [], opts = {}) {
   // Cada provider com a própria pasta de profile (nunca a pasta real do usuário).
   process.env.ORQUESTRADOR_PROFILE_DIR = opts.profileDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'orq-profile-'));
   const ctx = opts.ctx ?? vscode.makeContext();
-  const p = new ChatViewProvider(ctx, vscode.log);
+  const p = new ChatViewProvider(ctx, vscode.log, opts.flowLog);
   const v = vscode.makeView();
   p.resolveWebviewView(v.view);
   const ids = {};
@@ -295,7 +295,7 @@ test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada d
 
   await assert.rejects(call('saveFlow', { flow: { name: 'Vazio', stages: [{ agentIds: [] }] } }), /pelo menos um agente/);
   const f = await call('saveFlow', { flow: { name: 'Dupla', stages: [{ agentIds: [ids.Orquestrador, 'fantasma'] }, { agentIds: [ids.GPT], prompt: '  ' }] } });
-  assert.deepEqual(f.stages, [{ agentIds: [ids.Orquestrador] }, { agentIds: [ids.GPT] }], 'ids inválidos e prompt vazio removidos');
+  assert.deepEqual(f.stages, [{ name: 'etapa1', agentIds: [ids.Orquestrador] }, { name: 'etapa2', agentIds: [ids.GPT] }], 'ids inválidos e prompt vazio removidos');
   await assert.rejects(call('saveFlow', { flow: { name: 'dupla', stages: [{ agentIds: [ids.GPT] }] } }), /Já existe/);
 
   const pushed = v.waitFor((m) => m.type === 'agents' && m.selection.flowId === f.id);
@@ -325,7 +325,7 @@ test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada d
   // Remover agente tira ele do fluxo.
   await call('deleteAgent', { id: ids.Orquestrador });
   const after = await call('getState');
-  assert.deepEqual(after.flows[0].stages, [{ agentIds: [ids.GPT] }]);
+  assert.deepEqual(after.flows[0].stages, [{ name: 'etapa2', agentIds: [ids.GPT] }]);
   assert.equal(ctx.secrets._map.has(secretKeyFor(pids.Orquestrador)), true, 'a chave é do provedor, que continua');
   await assert.rejects(call('metodoInventado'), /desconhecido/);
 });
@@ -690,7 +690,7 @@ test('atualização da 2.1: agentes e profile antigos são migrados, com as chav
   assert.equal(await p.store.getSecret('p-a1'), dl.SECRET);
   assert.equal(await p.store.getSecret('p-a2'), oa.KEY);
   assert.ok(![...ctx.secrets._map.keys()].some((k) => k.startsWith('orquestrador.agentSecret.')), 'chaves antigas removidas');
-  assert.deepEqual(p.store.flows()[0].stages, [{ agentIds: ['a2'] }, { agentIds: ['a1'] }]);
+  assert.deepEqual(p.store.flows()[0].stages, [{ name: 'etapa1', agentIds: ['a2'] }, { name: 'etapa2', agentIds: ['a1'] }]);
   await settle(p);
   const prof = readProfile(dir);
   assert.equal(prof.version, 2, 'profile regravado no formato novo');
@@ -797,4 +797,35 @@ test('log do host sem segredo, chave nem conteúdo', () => {
   const all = vscode.log.lines.join('\n');
   assert.ok(vscode.log.lines.length > 10);
   for (const s of [dl.SECRET, oa.KEY, 'novo-segredo', 'segredo-antigo', 'segredo-errado-123', LONG_KEY, 'Escreva o Terraform', 'Storage Account']) assert.ok(!all.includes(s), s);
+});
+
+test('fluxo: etapas nomeadas, {{steps.X.output}} e log de fluxo sem conteúdo', async () => {
+  const flowLog = { lines: [], info(m) { this.lines.push(m); }, warn(m) { this.lines.push(m); } };
+  const { v, p, ids } = await setup([GPT(), GPT('Revisor'), GPT('Final')], { flowLog });
+  await assert.rejects(
+    p.store.saveFlow({ name: 'Ruim', stages: [{ agentIds: [ids.GPT], prompt: '{{steps.depois.output}}' }, { name: 'depois', agentIds: [ids.Revisor] }] }),
+    /ainda não rodou/,
+  );
+  await assert.rejects(p.store.saveFlow({ name: 'Dup', stages: [{ name: 'A', agentIds: [ids.GPT] }, { name: 'a', agentIds: [ids.Revisor] }] }), /nome "a"/);
+  const flow = await p.store.saveFlow({
+    name: 'Três etapas',
+    stages: [
+      { name: 'Pesquisa Inicial', agentIds: [ids.GPT] },
+      { agentIds: [ids.Revisor], prompt: 'Revise: {{previous.output}}' },
+      { name: 'final', agentIds: [ids.Final], prompt: 'P={{input}} | 1={{steps.pesquisa-inicial.agents}} | 2={{steps.etapa2.agents}}' },
+    ],
+  });
+  assert.deepEqual(flow.stages.map((s) => s.name), ['pesquisa-inicial', 'etapa2', 'final']);
+  await p.store.setSelection({ ids: [], mode: 'parallel', flowId: flow.id });
+  ask(v, 'pergunta-secreta-xyz');
+  await idle(v);
+  assert.equal(bots(v).length, 3);
+  assert.equal(oaServer.state.bodies.at(-1).messages.at(-1).content, 'P=pergunta-secreta-xyz | 1=GPT | 2=Revisor');
+  assert.ok(oaServer.state.bodies.at(-2).messages.at(-1).content.startsWith('Revise: ### Revisão'));
+  const log = flowLog.lines.join('\n');
+  assert.match(log, /início: fluxo "Três etapas", 3 etapa\(s\)/);
+  assert.match(log, /etapa 1 "pesquisa-inicial" · GPT · GPT/);
+  assert.match(log, /etapa 3 "final" · Final/);
+  assert.match(log, /fim ·/);
+  assert.doesNotMatch(log, /pergunta-secreta-xyz|Revisão|TLS/, 'log de fluxo não tem conteúdo');
 });

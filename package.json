@@ -29,6 +29,12 @@
   "main": "./dist/extension.js",
   "activationEvents": [],
   "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": "**/.orquestrador/profile.json",
+        "url": "./schemas/profile.schema.json"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -216,8 +222,8 @@
         "orquestrador.chainPrompt": {
           "type": "string",
           "editPresentation": "multilineText",
-          "default": "Pergunta original do usuário:\n{pergunta}\n\nResposta do agente {agente}:\n{resposta}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.",
-          "description": "Modo \"Em sequência\": texto enviado ao próximo agente. Use {pergunta}, {agente} e {resposta}."
+          "default": "Pergunta original do usuário:\n{{input}}\n\nResposta do agente {{previous.agents}}:\n{{previous.output}}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.",
+          "description": "Modo \"Em sequência\": texto enviado ao próximo agente. Use {{input}} (pergunta), {{previous.agents}} (quem respondeu) e {{previous.output}} (resposta). Os antigos {pergunta}, {agente} e {resposta} continuam valendo."
         },
         "orquestrador.typingAnimation": {
           "type": "boolean",

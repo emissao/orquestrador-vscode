@@ -293,6 +293,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .stage-prompt summary:hover { color: var(--fg); }
 .stage-prompt textarea { margin-top: 6px; font-size: 0.86em; }
 .stage-prompt .hint { display: block; margin-top: 4px; }
+.stage-name { flex: 1; min-width: 0; font-weight: 600; background: transparent; border: 1px solid transparent; padding: 2px 6px; border-radius: 4px; }
+.stage-name:hover, .stage-name:focus { border-color: var(--border); background: var(--input-bg, transparent); }
+.var-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.var-chip { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.78em; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.var-chip:hover, .var-chip:focus-visible { color: var(--fg); border-color: var(--accent, var(--fg)); }
 .add-stage { align-items: center; justify-content: center; text-align: center; border-style: dashed; color: var(--muted); background: transparent; width: 170px; font: inherit; }
 .add-stage:hover { color: var(--accent); border-color: var(--accent); }
 .add-stage small { font-size: 0.78em; }
