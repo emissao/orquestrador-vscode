@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.7.0 — 2026-12-06
+
+### Novidades
+- **Conversas paralelas**: "Nova conversa" guarda a atual em vez de apagar. Cada conversa tem histórico, agentes (memória) e botão Parar próprios, e várias podem responder ao mesmo tempo. No topo do chat, o nome da conversa abre a lista (● = respondendo, "N rodando" = em segundo plano), com renomear e apagar. Ao voltar para uma conversa que ainda responde, o relógio, os passos e o texto parcial reaparecem. Até 30 conversas guardadas por projeto; o histórico antigo vira a primeira conversa.
+
+### Por dentro
+- O arquivo central do chat foi dividido: `src/chat/conversation.ts` (envio, fluxos, erros), `src/chat/settingsController.ts` (configuração, chaves, servidor, GitHub) e `chatViewProvider.ts` (ponte com as telas), que caiu de ~1.350 para ~680 linhas.
+
 ## 3.6.0 — 2026-12-06
 
 ### Novidades

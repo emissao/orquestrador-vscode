@@ -964,3 +964,41 @@ test('sincronização: exporta chaves à parte e importa de volta (chaves só no
   assert.ok(!raw.includes(key));
   assert.match(raw, /\(nuvem\)/);
 });
+
+test('conversas paralelas: uma responde em segundo plano enquanto a outra é usada; trocar redesenha', async () => {
+  const { p, v } = await setup([GPT()], { select: (ids) => ({ ids: [ids.GPT] }) });
+  const first = p.activeConversationId;
+  const doneFirst = v.waitFor((m) => m.type === 'busy' && m.busy === false && m.convId === first, 30000);
+  ask(v, 'primeira [lento]');
+  await v.waitFor((m) => m.type === 'busy' && m.busy === true && m.convId === first);
+
+  // Nova conversa enquanto a primeira ainda responde: a primeira fica guardada e segue rodando.
+  const init2 = v.waitFor((m) => m.type === 'init' && m.convId !== first);
+  await p.newChat();
+  const second = (await init2).convId;
+  assert.notEqual(second, first);
+  assert.equal((await init2).busy, false, 'a nova conversa começa livre');
+  const doneSecond = v.waitFor((m) => m.type === 'busy' && m.busy === false && m.convId === second, 30000);
+  ask(v, 'segunda');
+  await doneSecond;
+  await doneFirst;
+
+  assert.equal(p.conversationIds().length, 2);
+  const list = v.posted.filter((m) => m.type === 'conversations').at(-1);
+  assert.deepEqual(list.items.map((c) => c.title).sort(), ['primeira [lento]', 'segunda']);
+  assert.ok(list.items.every((c) => !c.busy && c.questions === 1));
+
+  // Trocar de volta: a primeira tem a resposta completa.
+  const back = v.waitFor((m) => m.type === 'init' && m.convId === first);
+  v.send({ type: 'switchConv', id: first });
+  const init1 = await back;
+  assert.ok(init1.messages.some((m) => m.role === 'bot' && m.text), 'resposta da conversa em segundo plano foi guardada');
+  assert.equal(p.messages.filter((m) => m.role === 'user')[0].text, 'primeira [lento]');
+
+  // Renomear e apagar.
+  const renamed = v.waitFor((m) => m.type === 'conversations' && m.items.some((c) => c.title === 'Minha tarefa'));
+  v.send({ type: 'renameConv', id: second, title: 'Minha tarefa' });
+  await renamed;
+  await p.deleteConversation(second);
+  assert.deepEqual(p.conversationIds(), [first]);
+});

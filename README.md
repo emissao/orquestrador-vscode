@@ -198,7 +198,9 @@ Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado 
 | Guardar os arquivos que o agente mandou | Na lista abaixo da resposta: **Abrir**, **Salvar** ou **Salvar todos**. |
 | Ver, copiar, trocar ou apagar uma chave | Aba **Provedores**, ao lado da chave mascarada: 👁 **Mostrar** (30 s), **Copiar**, ✏️ **Trocar**, 🗑️ **Remover**. |
 | Abrir a pasta do profile | Configuração → **Preferências** → **Abrir pasta**. |
-| Começar do zero | Botão **`+`** no topo do chat (**Nova conversa**). |
+| Começar outra conversa | Botão **`+`** no topo do chat (**Nova conversa**). A anterior fica guardada. |
+| Fazer várias tarefas ao mesmo tempo | Mande a pergunta, clique em **`+`** e mande outra. A primeira continua respondendo em segundo plano; o topo mostra **"1 rodando"**. |
+| Voltar a uma conversa, renomear ou apagar | Clique no **nome da conversa** no topo do chat: aparece a lista (● = respondendo). ✏️ renomeia, 🗑️ apaga (clique duas vezes). |
 | Configurar pelo navegador | Na tela de configuração, **Abrir no navegador**. Abre em `http://127.0.0.1:47615`, só no seu computador. |
 
 ## Deu problema?

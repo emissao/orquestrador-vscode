@@ -8,6 +8,9 @@
   const svg = (body, cls = 'ic') =>
     `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICON = {
+    pencil: svg('<path d="M11 2.5 13.5 5 6 12.5H3.5V10z"/>'),
+    trash: svg('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
+    chats: svg('<path d="M2.5 3.5h8v6h-4l-2.5 2v-2h-1.5z"/><path d="M10.5 6h3v6H12v1.8L9.8 12H7"/>'),
     logo:
       '<svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z"/><circle cx="12" cy="9.5" r="1.6" fill="currentColor"/><circle cx="7.8" cy="7" r="1.1"/><circle cx="16.2" cy="7" r="1.1"/><circle cx="7.8" cy="12" r="1.1"/><circle cx="16.2" cy="12" r="1.1"/><path d="M10.6 8.7 8.8 7.6M13.4 8.7l1.8-1.1M10.6 10.3l-1.8 1.1M13.4 10.3l1.8 1.1"/></svg>',
     clip: svg('<path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L10 4.2"/>'),
@@ -60,6 +63,7 @@
       <button class="icon-btn" id="ph-new" title="Nova conversa">${ICON.plus}</button>
       <button class="icon-btn" id="ph-config" title="Agentes e fluxos">${ICON.gear}</button>
     </header>
+    <div id="convbar"></div>
     <div id="banner" hidden>${ICON.info}<span id="banner-text"></span><button class="icon-btn small" id="banner-close" title="Fechar">${ICON.close}</button></div>
     <div id="messages" role="log" aria-live="polite"></div>
     <div id="thinking" hidden>
@@ -114,6 +118,12 @@
 
   // ------------------------------------------------------------------ estado
   let agents = [];
+  // Conversas: a tela mostra a ativa; as outras podem estar rodando em segundo plano.
+  let activeConvId = null;
+  let convs = { activeId: null, items: [] };
+  let convOpen = false;
+  let convEditing = null;
+  let convConfirmDelete = null;
   let flows = [];
   let selection = { ids: [], mode: 'parallel' };
   let target = { hasEditor: false, label: 'novo arquivo' };
@@ -310,6 +320,11 @@
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && convOpen) {
+      convOpen = false;
+      convEditing = null;
+      renderConvBar();
+    }
     if (e.key === 'Escape' && pickerOpen) {
       pickerOpen = false;
       renderAgentBar();
@@ -1211,6 +1226,124 @@
     }, 1500);
   }
 
+  // ------------------------------------------------------------------ conversas
+  const fmtAgo = (ts) => {
+    const s = Math.max(0, (Date.now() - ts) / 1000);
+    if (s < 60) return 'agora';
+    if (s < 3600) return `há ${Math.round(s / 60)} min`;
+    if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+    return new Date(ts).toLocaleDateString('pt-BR');
+  };
+  function renderConvBar() {
+    const bar = $('convbar');
+    if (!bar) return;
+    bar.textContent = '';
+    const cur = convs.items.find((c) => c.id === convs.activeId);
+    const running = convs.items.filter((c) => c.busy && c.id !== convs.activeId).length;
+    const trigger = h('button', 'conv-trigger');
+    trigger.type = 'button';
+    trigger.title = 'Conversas: trocar, renomear ou apagar. As outras continuam rodando em segundo plano.';
+    trigger.setAttribute('aria-expanded', convOpen ? 'true' : 'false');
+    trigger.insertAdjacentHTML('beforeend', ICON.chats);
+    trigger.appendChild(h('span', 'conv-title', cur ? cur.title : 'Conversa'));
+    if (running) {
+      const b = h('span', 'conv-running', `${running} rodando`);
+      b.title = `${running} outra(s) conversa(s) respondendo em segundo plano`;
+      trigger.appendChild(b);
+    }
+    trigger.appendChild(h('span', 'caret', '▾'));
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      convOpen = !convOpen;
+      convEditing = null;
+      convConfirmDelete = null;
+      renderConvBar();
+    });
+    const add = withIcon('button', 'icon-btn conv-new', ICON.plus);
+    add.type = 'button';
+    add.title = 'Nova conversa (a atual fica guardada e continua rodando)';
+    add.addEventListener('click', () => post({ type: 'newChat' }));
+    bar.append(trigger, add);
+    if (convOpen) bar.appendChild(renderConvMenu());
+  }
+  function renderConvMenu() {
+    const menu = h('div', 'picker conv-menu');
+    menu.addEventListener('click', (e) => e.stopPropagation());
+    menu.appendChild(h('div', 'picker-head', `Conversas (${convs.items.length})`));
+    convs.items.forEach((c) => {
+      const on = c.id === convs.activeId;
+      const row = h('div', `picker-row conv-row${on ? ' on' : ''}`);
+      row.appendChild(h('span', `conv-dot${c.busy ? ' busy' : ''}`));
+      if (convEditing === c.id) {
+        const inp = document.createElement('input');
+        inp.className = 'conv-edit';
+        inp.value = c.title;
+        inp.maxLength = 80;
+        const save = () => {
+          const t = inp.value.trim();
+          convEditing = null;
+          if (t && t !== c.title) post({ type: 'renameConv', id: c.id, title: t });
+          renderConvBar();
+        };
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') save();
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            convEditing = null;
+            renderConvBar();
+          }
+        });
+        inp.addEventListener('blur', save);
+        row.appendChild(inp);
+        setTimeout(() => (inp.focus(), inp.select()), 0);
+      } else {
+        const txt = h('span', 'picker-text');
+        txt.appendChild(h('span', 'target-name', c.title));
+        txt.appendChild(h('span', 'picker-sub', `${c.busy ? 'respondendo… · ' : ''}${plural(c.questions || 0, 'pergunta', 'perguntas')} · ${fmtAgo(c.updatedAt)}`));
+        row.appendChild(txt);
+        row.addEventListener('click', () => {
+          convOpen = false;
+          if (!on) post({ type: 'switchConv', id: c.id });
+          renderConvBar();
+        });
+        const ren = withIcon('button', 'icon-btn small', ICON.pencil);
+        ren.type = 'button';
+        ren.title = 'Renomear';
+        ren.addEventListener('click', (e) => {
+          e.stopPropagation();
+          convEditing = c.id;
+          convConfirmDelete = null;
+          renderConvBar();
+        });
+        const del = convConfirmDelete === c.id ? h('button', 'btn small danger', 'Apagar?') : withIcon('button', 'icon-btn small', ICON.trash);
+        del.type = 'button';
+        del.title = c.busy ? 'Apagar (para a resposta em andamento)' : 'Apagar a conversa e os arquivos dela';
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (convConfirmDelete === c.id) {
+            convConfirmDelete = null;
+            post({ type: 'deleteConv', id: c.id });
+          } else convConfirmDelete = c.id;
+          renderConvBar();
+        });
+        row.append(ren, del);
+      }
+      menu.appendChild(row);
+    });
+    const nw = withIcon('button', 'picker-foot', ICON.plus, 'Nova conversa');
+    nw.type = 'button';
+    nw.addEventListener('click', () => ((convOpen = false), renderConvBar(), post({ type: 'newChat' })));
+    menu.appendChild(nw);
+    return menu;
+  }
+  document.addEventListener('click', () => {
+    if (convOpen) {
+      convOpen = false;
+      convEditing = null;
+      renderConvBar();
+    }
+  });
+
   // ------------------------------------------------------------------ mensagens do host
   function applyAgents(m) {
     agents = m.agents || [];
@@ -1224,8 +1357,19 @@
 
   window.addEventListener('message', (ev) => {
     const m = ev.data;
+    // Eventos de outra conversa (rodando em segundo plano) não mexem na tela; a lista avisa.
+    if (m.convId && m.type !== 'init' && m.type !== 'toast' && m.convId !== activeConvId) return;
     switch (m.type) {
+      case 'conversations':
+        convs = { activeId: m.activeId, items: m.items || [] };
+        renderConvBar();
+        break;
       case 'init': {
+        activeConvId = m.convId || null;
+        if (m.conversations) convs = m.conversations;
+        convOpen = false;
+        convEditing = null;
+        renderConvBar();
         applyAgents(m);
         target = m.target || target;
         $('panel-head').hidden = !m.inPanel;
@@ -1242,7 +1386,7 @@
           $('banner-text').textContent = 'Histórico restaurado. Os agentes começam uma nova conversa (sem o contexto anterior).';
           bannerEl.hidden = false;
         } else bannerEl.hidden = true;
-        setBusy(!!m.busy);
+        setBusy(!!m.busy, m.busyStart);
         scrollBottom(true);
         autosize();
         if (agents.length) input.focus();
