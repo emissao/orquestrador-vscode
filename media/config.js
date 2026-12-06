@@ -322,7 +322,7 @@
             { class: 'meta' },
             p ? h('button', { class: `pill ${p.kind} link`, title: `Provedor: ${p.name} (${kindLabel(p.kind)})`, onclick: () => go('providers') }, icon(KINDS[p.kind] ? KINDS[p.kind].icon : 'spark'), p.name) : null,
             inUse ? h('span', { class: 'pill inuse', title: 'Selecionado no chat: recebe as próximas perguntas' }, 'em uso') : null,
-            a.tools ? h('span', { class: 'pill tools', title: 'Pode ler o projeto (listar, ler e buscar arquivos, só leitura)' }, 'lê o projeto') : null,
+            a.edits ? h('span', { class: 'pill tools', title: 'Pode ler e editar o projeto; cada alteração pede aprovação' }, 'edita o projeto') : a.tools ? h('span', { class: 'pill tools', title: 'Pode ler o projeto (listar, ler e buscar arquivos, só leitura)' }, 'lê o projeto') : null,
           ),
         ),
         h(
@@ -391,9 +391,10 @@
             temperature: a.temperature ?? '',
             maxTokens: a.maxTokens ?? '',
             tools: !!a.tools,
+            edits: !!a.edits,
             fallbacks: (a.fallbacks || []).map((f) => ({ providerId: f.providerId, model: f.model || '' })),
           }
-        : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '', temperature: '', maxTokens: '', tools: false, fallbacks: [] },
+        : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '', temperature: '', maxTokens: '', tools: false, edits: false, fallbacks: [] },
     };
     render();
     setTimeout(() => {
@@ -487,6 +488,12 @@
           { class: 'check' },
           h('input', { type: 'checkbox', checked: !!d.tools, onchange: (e) => (d.tools = e.target.checked) }),
           'Pode ler o projeto (listar, ler e buscar arquivos)',
+        ),
+        h(
+          'label',
+          { class: 'check' },
+          h('input', { type: 'checkbox', checked: !!d.edits, onchange: (e) => ((d.edits = e.target.checked), e.target.checked && (d.tools = true), render()) }),
+          'Pode editar o projeto (vibe coding: cada alteração pede sua aprovação)',
         ),
         h(
           'span',
@@ -1379,6 +1386,7 @@
     wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces e ficam salvas no profile.'))));
     wrap.appendChild(renderProfile());
     wrap.appendChild(renderServerBox(s, dirty));
+    wrap.appendChild(renderAutocompleteBox(s, dirty));
     const num = (k, label, hint, min) =>
       h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('input', { type: 'number', min: String(min), step: 'any', value: s[k], oninput: (e) => ((s[k] = Number(e.target.value)), dirty()) }), hint ? h('span', { class: 'hint' }, hint) : null);
     const bool = (k, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s[k], onchange: (e) => ((s[k] = e.target.checked), dirty()) }), label);
@@ -1444,6 +1452,25 @@
   }
 
   /** Servidor de IA (ex.: OmniRoute): comando + pasta, e o botão que roda no terminal do VS Code. */
+  /** Autocompletar: liga/desliga e escolhe o agente pelo nome. */
+  function renderAutocompleteBox(s, dirty) {
+    const apiAgents = state.agents.filter((a) => a.providerKind && a.providerKind !== 'directline');
+    const sel = h(
+      'select',
+      { onchange: (e) => ((s['autocomplete.agentId'] = e.target.value), dirty()) },
+      h('option', { value: '' }, 'Automático (primeiro agente de API)'),
+      ...apiAgents.map((a) => h('option', { value: a.id, selected: s['autocomplete.agentId'] === a.id }, `${a.name} — ${a.effectiveModel || a.providerName}`)),
+    );
+    return h(
+      'div',
+      { class: 'profile-box' },
+      h('h2', { class: 'group-title first' }, 'Autocompletar'),
+      h('p', { class: 'muted small' }, 'Sugestão em cinza enquanto você digita; Tab aceita, Esc ignora. Prefira um modelo rápido. Baseado no Continue (Apache-2.0).'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s['autocomplete.enabled'], onchange: (e) => ((s['autocomplete.enabled'] = e.target.checked), dirty()) }), 'Ligar o autocompletar'),
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Agente'), sel, apiAgents.length ? null : h('span', { class: 'hint' }, 'Crie um agente de API (OmniRoute, OpenAI, Anthropic, Ollama) para usar o autocompletar.')),
+    );
+  }
+
   function renderServerBox(s, dirty) {
     const start = async () => {
       try {

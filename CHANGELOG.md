@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.0 — 2026-12-06
+
+### Novidades
+- **Vibe coding (opcional, por agente)**: a opção "Pode editar o projeto" deixa um agente de API alterar arquivos sozinho (ferramentas `replace_in_file` e `write_to_file`). **Cada alteração abre a prévia do VS Code** e só é gravada se você confirmar; Ctrl+Z desfaz. Arquivos de segredo, `.git`, `node_modules` e caminhos fora do projeto são sempre bloqueados. O agente não roda comandos no terminal. Inspirado no desenho do Cline (sem código copiado).
+
 ## 3.1.0 — 2026-12-06
 
 ### Novidades

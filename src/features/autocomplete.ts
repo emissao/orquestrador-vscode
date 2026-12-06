@@ -120,7 +120,39 @@ export function registerAutocomplete(deps: AutocompleteDeps): vscode.Disposable 
       deps.log('autocomplete desligado');
     }
   };
+  // Barra de status: mostra o estado e, no clique, escolhe o agente ou desliga.
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 89);
+  item.command = 'orquestrador.autocompletePick';
+  const refresh = () => {
+    const c = cfg();
+    const a = c.agentId ? deps.store.get(c.agentId) : deps.store.list().find((x) => deps.store.providerOf(x)?.kind !== 'directline');
+    item.text = c.enabled ? `$(sparkle) ${a?.name ?? 'sem agente'}` : '$(circle-slash) Autocompletar';
+    item.tooltip = c.enabled ? `Autocompletar com ${a?.name ?? '— (crie um agente de API)'}. Clique para trocar ou desligar.` : 'Autocompletar desligado. Clique para ligar.';
+    item.show();
+  };
+  const pick = vscode.commands.registerCommand('orquestrador.autocompletePick', async () => {
+    const c = cfg();
+    const agents = deps.store.list().filter((x) => deps.store.providerOf(x)?.kind !== 'directline');
+    const items: Array<vscode.QuickPickItem & { id?: string; off?: boolean }> = [
+      ...agents.map((a) => ({ label: `${c.enabled && c.agentId === a.id ? '$(check) ' : ''}${a.name}`, description: a.model || deps.store.providerOf(a)?.name, id: a.id })),
+      { label: '$(circle-slash) Desligar o autocompletar', off: true },
+    ];
+    const r = await vscode.window.showQuickPick(items, { title: 'Autocompletar: qual agente sugere o código?', placeHolder: agents.length ? 'Prefira um modelo rápido' : 'Nenhum agente de API: crie um em Agentes' });
+    if (!r) return;
+    const conf = vscode.workspace.getConfiguration('orquestrador');
+    if (r.off) await conf.update('autocomplete.enabled', false, vscode.ConfigurationTarget.Global);
+    else {
+      await conf.update('autocomplete.agentId', r.id, vscode.ConfigurationTarget.Global);
+      await conf.update('autocomplete.enabled', true, vscode.ConfigurationTarget.Global);
+    }
+  });
   sync();
-  const sub = vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('orquestrador.autocomplete') && sync());
-  return { dispose: () => (sub.dispose(), reg?.dispose()) };
+  refresh();
+  const sub = vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('orquestrador.autocomplete')) {
+      sync();
+      refresh();
+    }
+  });
+  return { dispose: () => (sub.dispose(), reg?.dispose(), item.dispose(), pick.dispose()) };
 }

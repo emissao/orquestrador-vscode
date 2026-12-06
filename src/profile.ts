@@ -29,6 +29,8 @@ export const SETTINGS_TYPES = {
   serverHealthUrl: 'string',
   serverStartTimeoutSeconds: 'number',
   serverStatusBar: 'boolean',
+  'autocomplete.enabled': 'boolean',
+  'autocomplete.agentId': 'string',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];
@@ -231,7 +233,7 @@ function validateAgent(a: Record<string, unknown>, where: string, providers: Pro
   const color = typeof a.color === 'number' && Number.isInteger(a.color) && a.color >= 0 ? a.color % 8 : 0;
   const model = prov.kind !== 'directline' ? str(a.model).trim() : '';
   const systemPrompt = prov.kind !== 'directline' ? str(a.systemPrompt).trim() : '';
-  let extras: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'>;
+  let extras: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools' | 'edits'>;
   try {
     extras = normalizeAgentExtras(a, { providerId: prov.id, model: model || undefined, kind: prov.kind }, providers);
   } catch (e) {
