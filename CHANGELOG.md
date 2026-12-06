@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1 — 2026-12-06
+
+### Novidades
+- **Instalar e iniciar** em Preferências → Servidor de IA: roda o comando de instalação (`orquestrador.serverSetupCommand`, padrão `npm install -g omniroute`) e em seguida o comando do servidor, no mesmo terminal, e espera ficar online. O botão "Iniciar no terminal" continua igual.
+
 ## 3.2.0 — 2026-12-06
 
 ### Novidades

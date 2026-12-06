@@ -29,6 +29,7 @@
         "projectContextMaxKB": { "type": "number", "minimum": 1 },
         "serverStartCommand": { "type": "string" },
         "serverCwd": { "type": "string" },
+        "serverSetupCommand": { "type": "string" },
         "serverHealthUrl": { "type": "string" },
         "serverStartTimeoutSeconds": { "type": "number", "minimum": 5 },
         "serverStatusBar": { "type": "boolean" },

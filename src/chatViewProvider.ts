@@ -85,6 +85,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const cfg = vscode.workspace.getConfiguration('orquestrador');
         return {
           command: cfg.get<string>('serverStartCommand', '') || '',
+          setupCommand: cfg.get<string>('serverSetupCommand', '') || '',
           cwd: (cfg.get<string>('serverCwd', '') || '').trim() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir(),
           healthUrl: cfg.get<string>('serverHealthUrl', '') || '',
           startTimeoutSeconds: cfg.get<number>('serverStartTimeoutSeconds', 60) || 60,
@@ -267,17 +268,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * Roda o comando do servidor de IA (orquestrador.serverStartCommand) num terminal do VS Code.
    * Pedido pelo navegador: confirma no VS Code antes (a página local não executa nada sozinha).
    */
-  async startServer(origin: 'webview' | 'browser' | 'command'): Promise<StartResult | undefined> {
+  async startServer(origin: 'webview' | 'browser' | 'command', withSetup = false): Promise<StartResult | undefined> {
     const command = (vscode.workspace.getConfiguration('orquestrador').get<string>('serverStartCommand', '') || '').trim();
     if (!command) {
       void vscode.window.showWarningMessage('Orquestrador: defina o comando do servidor em Configurações → Preferências → Servidor de IA.');
       return { outcome: 'nocommand', message: 'Defina o comando do servidor.' };
     }
+    const setup = withSetup ? (vscode.workspace.getConfiguration('orquestrador').get<string>('serverSetupCommand', '') || '').trim() : '';
+    if (withSetup && !setup) return { outcome: 'nocommand', message: 'Defina o comando de instalação em Preferências → Servidor de IA.' };
     if (origin === 'browser') {
-      const ok = await vscode.window.showWarningMessage('Rodar o comando do servidor num terminal do VS Code?', { modal: true, detail: command }, 'Rodar');
+      const ok = await vscode.window.showWarningMessage('Rodar o comando do servidor num terminal do VS Code?', { modal: true, detail: setup ? `${setup}
+${command}` : command }, 'Rodar');
       if (ok !== 'Rodar') return undefined;
     }
-    const r = await this.aiServer.launch();
+    const r = await this.aiServer.launch(!!setup);
     if (origin === 'command') void vscode.window.showInformationMessage(`Orquestrador: ${r.message}`);
     return r;
   }
@@ -939,7 +943,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'openInBrowser':
         return { url: await this.openConfigInBrowser() };
       case 'startServer': {
-        const r = await this.startServer(origin);
+        const r = await this.startServer(origin, p.setup === true);
         return { started: !!r && (r.outcome === 'started' || r.outcome === 'already'), outcome: r?.outcome, message: r?.message };
       }
       case 'aiServerStop':
