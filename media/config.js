@@ -1,4 +1,4 @@
-// App de configuração do Orquestrador: agentes, fluxos e preferências.
+// App de configuração do Orquestrador: agentes, provedores, fluxos e preferências.
 // Roda como webview do VS Code (postMessage) ou no navegador via http://127.0.0.1 (fetch + token).
 (function () {
   'use strict';
@@ -7,12 +7,14 @@
   const IN_VSCODE = typeof acquireVsCodeApi === 'function';
   const vscode = IN_VSCODE ? acquireVsCodeApi() : null;
   let token = null;
+  // Link direto para uma aba (#providers, #flows…); lido antes de limpar a URL.
+  const initialHash = location.hash.replace('#', '');
   if (!IN_VSCODE) {
     const u = new URL(location.href);
     token = u.searchParams.get('t') || sessionStorage.getItem('orq-t');
     if (u.searchParams.get('t')) {
       sessionStorage.setItem('orq-t', token);
-      history.replaceState(null, '', '/'); // tira o token da barra de endereço
+      history.replaceState(null, '', '/' + location.hash); // tira o token da barra de endereço
     }
   }
   const waiting = new Map();
@@ -89,6 +91,8 @@
     copy: svgWrap('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'),
     folder: svgWrap('<path d="M1.5 4.5a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>'),
     home: svgWrap('<path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/>'),
+    refresh: svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/>'),
+    list: svgWrap('<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>'),
   };
   const icon = (name) => {
     const s = h('span', { class: 'ic' });
@@ -106,22 +110,42 @@
   const avatar = (a, size) => h('span', { class: `avatar c${a.color % 8}${size ? ' ' + size : ''}`, title: a.name }, initials(a.name));
 
   // ------------------------------------------------------------------ estado
-  let state = { agents: [], flows: [], selection: { ids: [] }, settings: {}, server: null };
+  let state = { providers: [], agents: [], flows: [], selection: { ids: [] }, settings: {}, server: null };
   let tab = 'agents';
-  let drawer = null; // { kind: 'agent', draft } | { kind: 'flow', draft }
-  let tests = {}; // agentId -> { status, text }
+  let drawer = null; // { kind: 'agent' | 'provider' | 'flow', draft, error }
+  let tests = {}; // 'a:<id>' | 'p:<id>' -> { status, text }
+  const models = {}; // providerId -> { status: 'loading' | 'ok' | 'fail', list, text }
   let online = true;
   let settingsDraft = null;
   let settingsDirty = false;
   let profilePathDraft = null; // texto digitado no campo "Caminho do profile"
-  const revealed = {}; // agentId -> { value, timer }: chave visível por 30 s (só no VS Code)
+  const revealed = {}; // providerId -> { value, timer }: chave visível por 30 s (só no VS Code)
   const byId = (id) => state.agents.find((a) => a.id === id);
+  const providerById = (id) => (state.providers || []).find((p) => p.id === id);
 
+  const DEFAULT_DL = () => state.settings.endpoint || 'https://directline.botframework.com/v3/directline';
+
+  const KINDS = {
+    'openai-compatible': { label: 'OpenAI-compatible', sub: 'OpenAI, OmniRoute, OpenRouter, Groq, Gemini…', icon: 'spark' },
+    anthropic: { label: 'Anthropic', sub: 'API Messages (Claude)', icon: 'spark' },
+    ollama: { label: 'Ollama', sub: 'Modelos locais', icon: 'bot' },
+    directline: { label: 'Copilot Studio', sub: 'Direct Line · segredo do canal Web', icon: 'cloud' },
+  };
+  const kindLabel = (k) => (KINDS[k] ? KINDS[k].label : k || '—');
+
+  // Só URLs e o tipo de autenticação: nenhum id de modelo fixo (o modelo é escolhido da lista do provedor).
   const PRESETS = [
-    { label: 'OpenAI', endpoint: 'https://api.openai.com/v1', auth: 'bearer', model: 'gpt-4o-mini' },
-    { label: 'Azure OpenAI', endpoint: 'https://SEU-RECURSO.openai.azure.com/openai/v1', auth: 'api-key', model: 'nome-do-deployment' },
-    { label: 'Ollama (local)', endpoint: 'http://localhost:11434/v1', auth: 'none', model: 'llama3.1' },
-    { label: 'LM Studio (local)', endpoint: 'http://localhost:1234/v1', auth: 'none', model: '' },
+    { label: 'OmniRoute (local)', name: 'OmniRoute', kind: 'openai-compatible', baseUrl: 'http://localhost:20128/v1', auth: 'bearer', modelHint: 'nome do combo' },
+    { label: 'OpenAI', kind: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', auth: 'bearer' },
+    { label: 'Azure OpenAI', kind: 'openai-compatible', baseUrl: 'https://SEU-RECURSO.openai.azure.com/openai/v1', auth: 'api-key', modelHint: 'nome do deployment' },
+    { label: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', auth: 'bearer' },
+    { label: 'Groq', kind: 'openai-compatible', baseUrl: 'https://api.groq.com/openai/v1', auth: 'bearer' },
+    { label: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', auth: 'bearer' },
+    { label: 'Moonshot', kind: 'openai-compatible', baseUrl: 'https://api.moonshot.ai/v1', auth: 'bearer' },
+    { label: 'Gemini', kind: 'openai-compatible', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', auth: 'bearer' },
+    { label: 'LM Studio (local)', name: 'LM Studio', kind: 'openai-compatible', baseUrl: 'http://localhost:1234/v1', auth: 'none' },
+    { label: 'Ollama (local)', name: 'Ollama', kind: 'ollama', baseUrl: 'http://localhost:11434', auth: 'none' },
+    { label: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com' },
   ];
 
   // ------------------------------------------------------------------ estrutura
@@ -138,6 +162,7 @@
   function render() {
     const main = h('main', { class: 'main' });
     if (tab === 'agents') main.appendChild(renderAgents());
+    else if (tab === 'providers') main.appendChild(renderProviders());
     else if (tab === 'flows') main.appendChild(drawer && drawer.kind === 'flow' ? renderFlowBuilder() : renderFlows());
     else main.appendChild(renderSettings());
 
@@ -149,6 +174,7 @@
         online ? null : h('div', { class: 'offline' }, icon('warn'), 'Sem conexão com o VS Code. Se ele foi fechado, reabra e use "Orquestrador: Abrir configuração no navegador".'),
         main,
         drawer && drawer.kind === 'agent' ? renderAgentDrawer() : null,
+        drawer && drawer.kind === 'provider' ? renderProviderDrawer() : null,
         toastEl,
         modalRoot,
       ].filter(Boolean),
@@ -195,8 +221,15 @@
     return h(
       'header',
       { class: 'header' },
-      h('div', { class: 'brand' }, logo, h('div', {}, h('strong', {}, 'Orquestrador'), h('small', {}, 'Agentes, fluxos e preferências'))),
-      h('nav', { class: 'tabs', role: 'tablist' }, tabBtn('agents', 'Agentes', 'users', state.agents.length), tabBtn('flows', 'Fluxos', 'flow', state.flows.length), tabBtn('settings', 'Preferências', 'sliders')),
+      h('div', { class: 'brand' }, logo, h('div', {}, h('strong', {}, 'Orquestrador'), h('small', {}, 'Agentes, provedores, fluxos e preferências'))),
+      h(
+        'nav',
+        { class: 'tabs', role: 'tablist' },
+        tabBtn('agents', 'Agentes', 'users', state.agents.length),
+        tabBtn('providers', 'Provedores', 'plug', (state.providers || []).length),
+        tabBtn('flows', 'Fluxos', 'flow', state.flows.length),
+        tabBtn('settings', 'Preferências', 'sliders'),
+      ),
       right,
     );
   }
@@ -207,15 +240,30 @@
     render();
   }
 
+  function hostOf(u) {
+    try {
+      const x = new URL(u);
+      return x.host + (x.pathname.length > 1 ? x.pathname.replace(/\/$/, '') : '');
+    } catch {
+      return u;
+    }
+  }
+
+  const testLine = (t) =>
+    t ? h('div', { class: `test ${t.status}` }, t.status === 'running' ? h('span', { class: 'spinner' }) : icon(t.status === 'ok' ? 'check' : 'x'), t.text) : null;
+
+  const secretWord = (p) => (p && p.kind === 'directline' ? 'segredo' : 'chave');
+
   // ------------------------------------------------------------------ agentes
   function renderAgents() {
     const wrap = h('section', { class: 'section' });
+    const noProviders = !(state.providers || []).length;
     wrap.appendChild(
       h(
         'div',
         { class: 'section-head' },
-        h('div', {}, h('h1', {}, 'Agentes'), h('p', { class: 'muted' }, `Copilot Studio (Direct Line) ou qualquer API compatível com OpenAI. ${state.profile && state.profile.includeSecrets ? 'Chaves no cofre do sistema e também no profile (legíveis no arquivo).' : 'Chaves ficam só no cofre do sistema.'}`)),
-        h('button', { class: 'btn primary', onclick: () => openAgent() }, icon('plus'), 'Novo agente'),
+        h('div', {}, h('h1', {}, 'Agentes'), h('p', { class: 'muted' }, 'Cada agente usa um provedor e um modelo, com instruções próprias. O mesmo provedor pode servir vários agentes.')),
+        h('button', { class: 'btn primary', onclick: () => (noProviders ? openProvider(null, true) : openAgent()) }, icon('plus'), 'Novo agente'),
       ),
     );
     if (!state.agents.length) {
@@ -225,8 +273,10 @@
           { class: 'empty' },
           h('div', { class: 'empty-art' }, icon('bot')),
           h('h2', {}, 'Nenhum agente ainda'),
-          h('p', { class: 'muted' }, 'Adicione o seu Orquestrador do Copilot Studio ou um modelo (OpenAI, Azure OpenAI, Ollama…).'),
-          h('button', { class: 'btn primary lg', onclick: () => openAgent() }, icon('plus'), 'Adicionar primeiro agente'),
+          noProviders
+            ? h('p', { class: 'muted' }, 'Comece pelo provedor (onde o modelo roda: Copilot Studio, OmniRoute, OpenAI, Ollama…). Dá para criar o agente junto.')
+            : h('p', { class: 'muted' }, 'Crie um agente escolhendo um dos seus provedores e o modelo.'),
+          h('button', { class: 'btn primary lg', onclick: () => (noProviders ? openProvider(null, true) : openAgent()) }, icon('plus'), noProviders ? 'Adicionar provedor e agente' : 'Adicionar primeiro agente'),
         ),
       );
       return wrap;
@@ -239,15 +289,16 @@
   }
 
   function agentCard(a) {
-    const t = tests[a.id];
-    const kindLabel = a.kind === 'directline' ? 'Copilot Studio' : 'API HTTP';
-    const detail = a.kind === 'directline' ? hostOf(a.endpoint) : `${a.model || 'modelo padrão'} · ${hostOf(a.endpoint)}`;
+    const p = providerById(a.providerId);
+    const t = tests[`a:${a.id}`];
+    const isDL = p && p.kind === 'directline';
+    const detail = !p ? 'Sem provedor' : isDL ? hostOf(p.baseUrl) : a.model ? a.model : p.defaultModel ? `${p.defaultModel} (padrão do provedor)` : 'modelo padrão da API';
     const inUse = state.selection.ids.includes(a.id) && !state.selection.flowId;
-    const secret = !a.needsSecret
-      ? h('span', { class: 'status ok' }, icon('check'), 'Sem autenticação')
-      : a.hasSecret
-        ? keyRow(a)
-        : h('span', { class: 'status warn' }, icon('warn'), a.kind === 'directline' ? 'Falta o segredo' : 'Falta a chave');
+    let status;
+    if (!p) status = h('span', { class: 'status warn' }, icon('warn'), 'Escolha um provedor');
+    else if (!p.needsSecret) status = h('span', { class: 'status ok' }, icon('check'), 'Sem autenticação');
+    else if (p.hasSecret) status = h('span', { class: 'status ok', title: 'A chave é do provedor (aba Provedores)' }, icon('lock'), isDL ? 'Segredo do provedor salvo' : 'Chave do provedor salva');
+    else status = h('span', { class: 'status warn' }, icon('warn'), `Falta ${isDL ? 'o segredo' : 'a chave'} de "${p.name}"`);
     return h(
       'article',
       { class: 'card agent' },
@@ -255,7 +306,17 @@
         'div',
         { class: 'card-top' },
         avatar(a, 'lg'),
-        h('div', { class: 'card-title' }, h('h3', {}, a.name), h('div', { class: 'meta' }, h('span', { class: `pill ${a.kind}` }, a.kind === 'directline' ? icon('cloud') : icon('spark'), kindLabel), inUse ? h('span', { class: 'pill inuse' }, 'no chat') : null)),
+        h(
+          'div',
+          { class: 'card-title' },
+          h('h3', {}, a.name),
+          h(
+            'div',
+            { class: 'meta' },
+            p ? h('button', { class: `pill ${p.kind} link`, title: `Provedor: ${p.name} (${kindLabel(p.kind)})`, onclick: () => go('providers') }, icon(KINDS[p.kind] ? KINDS[p.kind].icon : 'spark'), p.name) : null,
+            inUse ? h('span', { class: 'pill inuse' }, 'no chat') : null,
+          ),
+        ),
         h(
           'span',
           { class: 'card-tools' },
@@ -263,58 +324,330 @@
           h('button', { class: 'icon-btn danger', title: 'Remover', 'aria-label': 'Remover', onclick: () => removeAgent(a) }, icon('trash')),
         ),
       ),
-      h('div', { class: 'card-detail', title: a.endpoint }, detail),
-      h('div', { class: 'card-status' }, secret),
-      t ? h('div', { class: `test ${t.status}` }, t.status === 'running' ? h('span', { class: 'spinner' }) : icon(t.status === 'ok' ? 'check' : 'x'), t.text) : null,
+      h('div', { class: 'card-detail', title: detail }, detail),
+      h('div', { class: 'card-status' }, status),
+      testLine(t),
       h(
         'div',
         { class: 'card-actions' },
-        h('button', { class: 'btn sm', onclick: () => testAgent(a) }, icon('plug'), 'Testar'),
-        a.needsSecret && !a.hasSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(a) }, icon('key'), a.kind === 'directline' ? 'Definir segredo' : 'Definir chave') : null,
+        h('button', { class: 'btn sm', disabled: !p, onclick: () => testAgent(a) }, icon('plug'), 'Testar'),
+        p && p.needsSecret && !p.hasSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(p) }, icon('key'), isDL ? 'Definir segredo' : 'Definir chave') : null,
       ),
     );
   }
 
-  function hostOf(u) {
-    try {
-      const x = new URL(u);
-      return x.host + (x.pathname.length > 1 ? x.pathname.replace(/\/$/, '') : '');
-    } catch {
-      return u;
-    }
-  }
-
   async function testAgent(a) {
-    tests[a.id] = { status: 'running', text: 'Testando conexão…' };
+    const k = `a:${a.id}`;
+    tests[k] = { status: 'running', text: 'Testando conexão…' };
     render();
     try {
       const r = await api('testAgent', { id: a.id });
-      tests[a.id] = { status: r.ok ? 'ok' : 'fail', text: r.text };
+      tests[k] = { status: r.ok ? 'ok' : 'fail', text: r.text };
     } catch (e) {
-      tests[a.id] = { status: 'fail', text: e.message };
+      tests[k] = { status: 'fail', text: e.message };
     }
     render();
   }
 
+  async function removeAgent(a) {
+    const ok = await confirmDialog(`Remover "${a.name}"?`, 'Ele sai dos fluxos. O provedor e a chave continuam cadastrados.', 'Remover', true);
+    if (!ok) return;
+    try {
+      await api('deleteAgent', { id: a.id });
+      toast(`"${a.name}" removido.`);
+      refresh();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  function openAgent(a, providerId) {
+    const first = (state.providers || [])[0];
+    drawer = {
+      kind: 'agent',
+      error: '',
+      draft: a ? { id: a.id, name: a.name, providerId: a.providerId, model: a.model || '', systemPrompt: a.systemPrompt || '' } : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '' },
+    };
+    render();
+    setTimeout(() => {
+      const n = document.getElementById('f-name');
+      if (n) n.focus();
+    }, 30);
+  }
+
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), input, hint ? h('span', { class: 'hint' }, hint) : null);
+
+  /** Campo de modelo com sugestões vindas do /models do provedor. */
+  function modelField(label, providerId, value, onInput, placeholder, hint) {
+    const m = providerId ? models[providerId] : null;
+    const listId = `models-${providerId || 'x'}`;
+    const input = h('input', { value: value || '', placeholder: placeholder || '', oninput: onInput, spellcheck: 'false', list: listId });
+    const dl = h('datalist', { id: listId }, ...((m && m.list) || []).map((x) => h('option', { value: x.id }, x.ownedBy === 'combo' ? 'combo' : x.label || '')));
+    const load = h(
+      'button',
+      { type: 'button', class: 'btn sm', disabled: !providerId || (m && m.status === 'loading'), onclick: () => loadModels(providerId) },
+      m && m.status === 'loading' ? h('span', { class: 'spinner' }) : icon('refresh'),
+      m && m.status === 'ok' ? 'Recarregar' : 'Buscar modelos',
+    );
+    const info =
+      m && m.status === 'ok'
+        ? h('span', { class: 'hint' }, `${m.list.length} modelo(s) disponível(is)${m.list.some((x) => x.ownedBy === 'combo') ? ', incluindo combos' : ''}. Digite para filtrar.`)
+        : m && m.status === 'fail'
+          ? h('span', { class: 'hint err' }, m.text)
+          : hint
+            ? h('span', { class: 'hint' }, hint)
+            : null;
+    return h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('div', { class: 'input-row' }, input, load), dl, info);
+  }
+
+  async function loadModels(providerId) {
+    models[providerId] = { status: 'loading', list: (models[providerId] && models[providerId].list) || [] };
+    render();
+    try {
+      const r = await api('listModels', { id: providerId });
+      models[providerId] = r.ok ? { status: 'ok', list: combosFirst(r.models || []) } : { status: 'fail', list: [], text: r.text };
+    } catch (e) {
+      models[providerId] = { status: 'fail', list: [], text: e.message };
+    }
+    render();
+  }
+  const combosFirst = (l) => [...l.filter((x) => x.ownedBy === 'combo'), ...l.filter((x) => x.ownedBy !== 'combo')];
+
+  function renderAgentDrawer() {
+    const d = drawer.draft;
+    const isNew = !d.id;
+    const p = providerById(d.providerId);
+    const set = (k) => (e) => {
+      d[k] = e.target.value;
+    };
+    const body = h('div', { class: 'drawer-body' });
+    body.append(field('Nome', h('input', { id: 'f-name', value: d.name || '', placeholder: 'Ex.: Revisor Terraform', oninput: set('name'), maxlength: '60' })));
+    const provSelect = h(
+      'select',
+      {
+        onchange: (e) => {
+          if (e.target.value === '__new') {
+            openProvider(null, false, { returnTo: { ...drawer } });
+            return;
+          }
+          d.providerId = e.target.value;
+          render();
+        },
+      },
+      ...(state.providers || []).map((x) => h('option', { value: x.id, selected: x.id === d.providerId }, `${x.name} · ${kindLabel(x.kind)}`)),
+      h('option', { value: '__new' }, '+ Novo provedor…'),
+    );
+    body.append(field('Provedor', provSelect, p ? `${kindLabel(p.kind)} · ${hostOf(p.baseUrl)}` : 'Onde o modelo roda. Cadastre em Provedores.'));
+    if (p && p.kind !== 'directline') {
+      body.append(
+        modelField(
+          'Modelo',
+          p.id,
+          d.model,
+          set('model'),
+          p.defaultModel ? `${p.defaultModel} (padrão do provedor)` : 'Vazio = padrão da API',
+          'Vazio usa o modelo padrão do provedor. No OmniRoute, escolha o combo.',
+        ),
+        field('Instruções do sistema (opcional)', h('textarea', { rows: '5', placeholder: 'Ex.: Você é um especialista em Terraform no Azure. Responda em português.', oninput: set('systemPrompt') }, d.systemPrompt || '')),
+      );
+    } else if (p) {
+      body.append(h('p', { class: 'muted small' }, 'Agentes do Copilot Studio usam o modelo e as instruções configurados no próprio Copilot Studio.'));
+    }
+    if (drawer.error) body.appendChild(h('div', { class: 'form-error' }, icon('warn'), drawer.error));
+
+    const save = async () => {
+      drawer.error = '';
+      try {
+        const saved = await api('saveAgent', { agent: d });
+        drawer = null;
+        toast(isNew ? `"${saved.name}" adicionado.` : `"${saved.name}" atualizado.`);
+        await refresh();
+        const prov = providerById(saved.providerId);
+        if (isNew && prov && prov.needsSecret && !prov.hasSecret) {
+          if (IN_VSCODE) setSecret(prov);
+          else toast(`Último passo: defina a chave do provedor "${prov.name}" na aba Provedores.`);
+        }
+      } catch (e) {
+        drawer.error = e.message;
+        render();
+      }
+    };
+
+    return drawerShell(isNew ? 'Novo agente' : `Editar ${d.name}`, body, h('span', { class: 'muted small' }, icon('lock'), 'A chave fica no provedor, no cofre do sistema.'), isNew ? 'Adicionar agente' : 'Salvar', save);
+  }
+
+  function drawerShell(title, body, footNote, okLabel, onOk) {
+    return h(
+      'div',
+      { class: 'drawer-root', onmousedown: (e) => e.target.classList.contains('drawer-root') && closeDrawer() },
+      h(
+        'aside',
+        { class: 'drawer', role: 'dialog', 'aria-label': title },
+        h('div', { class: 'drawer-head' }, h('h2', {}, title), h('button', { class: 'icon-btn', title: 'Fechar (Esc)', 'aria-label': 'Fechar', onclick: closeDrawer }, icon('x'))),
+        body,
+        h('div', { class: 'drawer-foot' }, footNote, h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: closeDrawer }, 'Cancelar'), h('button', { class: 'btn primary', onclick: onOk }, okLabel)),
+      ),
+    );
+  }
+
+  function closeDrawer() {
+    // Novo provedor aberto de dentro do agente: volta para o agente.
+    if (drawer && drawer.kind === 'provider' && drawer.returnTo) {
+      drawer = drawer.returnTo;
+      render();
+      return;
+    }
+    drawer = null;
+    render();
+  }
+
+  // ------------------------------------------------------------------ provedores
+  function renderProviders() {
+    const wrap = h('section', { class: 'section' });
+    const list = state.providers || [];
+    wrap.appendChild(
+      h(
+        'div',
+        { class: 'section-head' },
+        h(
+          'div',
+          {},
+          h('h1', {}, 'Provedores'),
+          h('p', { class: 'muted' }, `Onde os modelos rodam: Copilot Studio, OmniRoute, OpenAI, Anthropic, Ollama… ${state.profile && state.profile.includeSecrets ? 'Chaves no cofre do sistema e também no profile (legíveis no arquivo).' : 'As chaves ficam só no cofre do sistema.'}`),
+        ),
+        h('button', { class: 'btn primary', onclick: () => openProvider() }, icon('plus'), 'Novo provedor'),
+      ),
+    );
+    if (!list.length) {
+      wrap.appendChild(
+        h(
+          'div',
+          { class: 'empty' },
+          h('div', { class: 'empty-art' }, icon('plug')),
+          h('h2', {}, 'Nenhum provedor ainda'),
+          h('p', { class: 'muted' }, 'Cadastre a URL e a chave uma vez e use em quantos agentes quiser.'),
+          h('button', { class: 'btn primary lg', onclick: () => openProvider() }, icon('plus'), 'Adicionar provedor'),
+        ),
+      );
+      return wrap;
+    }
+    const grid = h('div', { class: 'grid' });
+    for (const p of list) grid.appendChild(providerCard(p));
+    grid.appendChild(h('button', { class: 'card add-card', onclick: () => openProvider() }, icon('plus'), h('span', {}, 'Novo provedor')));
+    wrap.appendChild(grid);
+    return wrap;
+  }
+
+  function providerCard(p) {
+    const t = tests[`p:${p.id}`];
+    const m = models[p.id];
+    const isDL = p.kind === 'directline';
+    const secret = !p.needsSecret
+      ? h('span', { class: 'status ok' }, icon('check'), 'Sem autenticação')
+      : p.hasSecret
+        ? keyRow(p)
+        : h('span', { class: 'status warn' }, icon('warn'), isDL ? 'Falta o segredo' : 'Falta a chave');
+    const used = p.usedBy && p.usedBy.length ? `Usado por: ${p.usedBy.join(', ')}` : 'Nenhum agente usa este provedor';
+    return h(
+      'article',
+      { class: 'card provider' },
+      h(
+        'div',
+        { class: 'card-top' },
+        h('span', { class: `prov-icon ${p.kind}` }, icon(KINDS[p.kind] ? KINDS[p.kind].icon : 'spark')),
+        h('div', { class: 'card-title' }, h('h3', {}, p.name), h('div', { class: 'meta' }, h('span', { class: `pill ${p.kind}` }, kindLabel(p.kind)))),
+        h(
+          'span',
+          { class: 'card-tools' },
+          h('button', { class: 'icon-btn', title: 'Editar', 'aria-label': 'Editar', onclick: () => openProvider(p) }, icon('edit')),
+          h('button', { class: 'icon-btn danger', title: 'Remover', 'aria-label': 'Remover', onclick: () => removeProvider(p) }, icon('trash')),
+        ),
+      ),
+      h('div', { class: 'card-detail', title: p.baseUrl }, hostOf(p.baseUrl)),
+      !isDL ? h('div', { class: 'card-sub muted small' }, p.defaultModel ? `Modelo padrão: ${p.defaultModel}` : 'Sem modelo padrão (cada agente escolhe)') : null,
+      h('div', { class: 'card-sub muted small' }, used),
+      h('div', { class: 'card-status' }, secret),
+      testLine(t),
+      m && m.status === 'ok' ? modelChips(p, m.list) : m && m.status === 'fail' ? h('div', { class: 'test fail' }, icon('x'), m.text) : null,
+      h(
+        'div',
+        { class: 'card-actions' },
+        h('button', { class: 'btn sm', onclick: () => testProvider(p) }, icon('plug'), 'Testar'),
+        !isDL ? h('button', { class: 'btn sm', disabled: m && m.status === 'loading', onclick: () => loadModels(p.id) }, m && m.status === 'loading' ? h('span', { class: 'spinner' }) : icon('list'), 'Modelos') : null,
+        p.needsSecret && !p.hasSecret ? h('button', { class: 'btn sm', onclick: () => setSecret(p) }, icon('key'), isDL ? 'Definir segredo' : 'Definir chave') : null,
+        h('button', { class: 'btn sm ghost', onclick: () => (go('agents'), openAgent(null, p.id)) }, icon('plus'), 'Agente'),
+      ),
+    );
+  }
+
+  function modelChips(p, list) {
+    if (!list.length) return h('div', { class: 'test' }, icon('warn'), 'A API não listou modelos.');
+    const max = 12;
+    const box = h('div', { class: 'model-list' }, h('span', { class: 'label' }, `${list.length} modelo(s)`));
+    for (const x of list.slice(0, max)) {
+      box.appendChild(
+        h(
+          'button',
+          { class: `model-chip${x.ownedBy === 'combo' ? ' combo' : ''}`, title: `Criar um agente com ${x.id}`, onclick: () => (go('agents'), openAgent(null, p.id), (drawer.draft.model = x.id), render()) },
+          x.id,
+          x.ownedBy === 'combo' ? h('span', { class: 'tag' }, 'combo') : null,
+        ),
+      );
+    }
+    if (list.length > max) box.appendChild(h('span', { class: 'muted small' }, `+${list.length - max} (use "Buscar modelos" no agente para ver todos)`));
+    return box;
+  }
+
+  async function testProvider(p) {
+    const k = `p:${p.id}`;
+    tests[k] = { status: 'running', text: 'Testando conexão…' };
+    render();
+    try {
+      const r = await api('testProvider', { id: p.id });
+      tests[k] = { status: r.ok ? 'ok' : 'fail', text: r.text };
+    } catch (e) {
+      tests[k] = { status: 'fail', text: e.message };
+    }
+    render();
+  }
+
+  async function removeProvider(p) {
+    if (p.usedBy && p.usedBy.length) {
+      toast(`"${p.name}" é usado por ${p.usedBy.join(', ')}. Troque o provedor desses agentes antes de remover.`, 'error');
+      return;
+    }
+    const ok = await confirmDialog(`Remover o provedor "${p.name}"?`, `${p.needsSecret ? 'A chave dele também é apagada do cofre.' : ''}`, 'Remover', true);
+    if (!ok) return;
+    try {
+      await api('deleteProvider', { id: p.id });
+      hideSecret(p.id);
+      delete models[p.id];
+      toast(`"${p.name}" removido.`);
+      refresh();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
   /** Linha da chave: valor mascarado + mostrar/ocultar, copiar, trocar e remover. */
-  function keyRow(a) {
-    const shown = revealed[a.id];
-    const what = a.kind === 'directline' ? 'segredo' : 'chave';
+  function keyRow(p) {
+    const shown = revealed[p.id];
+    const what = secretWord(p);
     const tool = (ic, title, onclick, cls) => h('button', { class: `icon-btn xs${cls ? ' ' + cls : ''}`, title, 'aria-label': title, onclick }, icon(ic));
     return h(
       'div',
       { class: 'key-row' },
       h('span', { class: 'key-label', title: `${what[0].toUpperCase() + what.slice(1)} salvo no cofre do sistema` }, icon('lock')),
-      h('code', { class: `key-value${shown ? ' shown' : ''}`, 'aria-label': shown ? `${what} visível` : `${what} mascarado` }, shown ? shown.value : a.secretMask || '••••••••'),
+      h('code', { class: `key-value${shown ? ' shown' : ''}`, 'aria-label': shown ? `${what} visível` : `${what} mascarado` }, shown ? shown.value : p.secretMask || '••••••••'),
       h(
         'span',
         { class: 'key-tools' },
         IN_VSCODE
-          ? tool(shown ? 'eyeOff' : 'eye', shown ? 'Ocultar' : 'Mostrar (30 s)', () => toggleReveal(a))
+          ? tool(shown ? 'eyeOff' : 'eye', shown ? 'Ocultar' : 'Mostrar (30 s)', () => toggleReveal(p))
           : tool('eye', 'Para ver a chave, abra esta tela dentro do VS Code', null, 'disabled'),
-        tool('copy', 'Copiar', () => copySecret(a)),
-        tool('edit', `Trocar ${what}`, () => setSecret(a)),
-        tool('trash', `Remover ${what}`, () => clearSecret(a), 'danger'),
+        tool('copy', 'Copiar', () => copySecret(p)),
+        tool('edit', `Trocar ${what}`, () => setSecret(p)),
+        tool('trash', `Remover ${what}`, () => clearSecret(p), 'danger'),
       ),
     );
   }
@@ -326,18 +659,18 @@
     delete revealed[id];
   }
 
-  async function toggleReveal(a) {
-    if (revealed[a.id]) {
-      hideSecret(a.id);
+  async function toggleReveal(p) {
+    if (revealed[p.id]) {
+      hideSecret(p.id);
       render();
       return;
     }
     try {
-      const r = await api('revealSecret', { id: a.id });
-      revealed[a.id] = {
+      const r = await api('revealSecret', { id: p.id });
+      revealed[p.id] = {
         value: r.value,
         timer: setTimeout(() => {
-          delete revealed[a.id];
+          delete revealed[p.id];
           render();
         }, 30000),
       };
@@ -347,109 +680,119 @@
     }
   }
 
-  async function copySecret(a) {
+  async function copySecret(p) {
     try {
-      await api('copySecret', { id: a.id });
-      toast(`Chave de "${a.name}" copiada para a área de transferência.`);
+      await api('copySecret', { id: p.id });
+      toast(`Chave de "${p.name}" copiada para a área de transferência.`);
     } catch (e) {
       toast(e.message, 'error');
     }
   }
 
-  async function setSecret(a) {
+  async function setSecret(p) {
     if (!IN_VSCODE) toast('A caixa para digitar a chave abriu no VS Code: a chave não passa pelo navegador.');
     try {
-      const r = await api('setSecret', { id: a.id });
+      const r = await api('setSecret', { id: p.id });
       state = r.state;
-      hideSecret(a.id);
-      delete tests[a.id];
+      hideSecret(p.id);
+      delete tests[`p:${p.id}`];
+      delete models[p.id];
       render();
-      if (r.outcome === 'saved') toast(`Chave de "${a.name}" salva.`);
-      else if (r.outcome === 'not-saved') toast(`O teste com a nova chave falhou: a chave de "${a.name}" não foi alterada.`, 'error');
+      if (r.outcome === 'saved') toast(`Chave de "${p.name}" salva.`);
+      else if (r.outcome === 'not-saved') toast(`O teste com a nova chave falhou: a chave de "${p.name}" não foi alterada.`, 'error');
     } catch (e) {
       toast(e.message, 'error');
     }
   }
 
-  async function clearSecret(a) {
-    const ok = await confirmDialog(`Remover a chave de "${a.name}"?`, 'Ela é apagada do cofre do sistema (e do profile, se as chaves estiverem nele). O agente para de responder até você informar outra.', 'Remover chave', true);
+  async function clearSecret(p) {
+    const users = p.usedBy && p.usedBy.length ? ` ${p.usedBy.join(', ')} param de responder até você informar outra.` : '';
+    const ok = await confirmDialog(`Remover a chave de "${p.name}"?`, `Ela é apagada do cofre do sistema (e do profile, se as chaves estiverem nele).${users}`, 'Remover chave', true);
     if (!ok) return;
     try {
-      state = await api('clearSecret', { id: a.id });
-      hideSecret(a.id);
-      delete tests[a.id];
+      state = await api('clearSecret', { id: p.id });
+      hideSecret(p.id);
+      delete tests[`p:${p.id}`];
       render();
-      toast(`Chave de "${a.name}" removida.`);
+      toast(`Chave de "${p.name}" removida.`);
     } catch (e) {
       toast(e.message, 'error');
     }
   }
 
-  async function removeAgent(a) {
-    const ok = await confirmDialog(`Remover "${a.name}"?`, 'O segredo dele também será apagado do cofre e ele sai dos fluxos.', 'Remover', true);
-    if (!ok) return;
-    try {
-      await api('deleteAgent', { id: a.id });
-      toast(`"${a.name}" removido.`);
-      refresh();
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  }
-
-  function openAgent(a) {
+  /** `withAgent`: cria também um agente com o mesmo nome (atalho para o primeiro uso). */
+  function openProvider(p, withAgent, extra) {
+    const headersText = p && p.headers ? Object.entries(p.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
     drawer = {
-      kind: 'agent',
+      kind: 'provider',
       error: '',
-      draft: a
-        ? { ...a }
-        : { kind: 'directline', name: '', endpoint: state.settings.endpoint || 'https://directline.botframework.com/v3/directline', discardGreeting: true, auth: 'bearer', stream: true },
+      ...(extra || {}),
+      draft: p
+        ? { ...p, headersText }
+        : {
+            kind: 'openai-compatible',
+            name: '',
+            baseUrl: '',
+            auth: 'bearer',
+            defaultModel: '',
+            headersText: '',
+            stream: true,
+            discardGreeting: true,
+            // Primeiro uso: já cria o agente junto (dá para desmarcar).
+            createAgent: !(extra && extra.returnTo) && (withAgent === true || (withAgent === undefined && !state.agents.length)),
+          },
     };
     render();
     setTimeout(() => {
-      const n = document.getElementById('f-name');
+      const n = document.getElementById('p-name');
       if (n) n.focus();
     }, 30);
   }
 
-  function renderAgentDrawer() {
+  function parseHeaders(text) {
+    const out = {};
+    for (const line of String(text || '').split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      const i = t.indexOf(':');
+      if (i <= 0) throw new Error(`Cabeçalho sem ":" — use "Nome: valor" (linha "${t.slice(0, 30)}").`);
+      out[t.slice(0, i).trim()] = t.slice(i + 1).trim();
+    }
+    return out;
+  }
+
+  function renderProviderDrawer() {
     const d = drawer.draft;
     const isNew = !d.id;
     const set = (k) => (e) => {
       d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     };
-    const field = (label, input, hint) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), input, hint ? h('span', { class: 'hint' }, hint) : null);
-    const kindTile = (k, title, sub, ic) =>
+    const kindTile = (k) =>
       h(
         'button',
         {
           type: 'button',
           class: `tile${d.kind === k ? ' active' : ''}`,
+          disabled: !isNew && d.kind !== k,
+          title: !isNew && d.kind !== k ? 'O tipo não muda depois de criado: crie outro provedor.' : '',
           onclick: () => {
-            if (d.kind === k) return;
+            if (!isNew || d.kind === k) return;
             d.kind = k;
-            if (k === 'openai' && /botframework/.test(d.endpoint || '')) d.endpoint = '';
-            if (k === 'directline' && !d.endpoint) d.endpoint = state.settings.endpoint || 'https://directline.botframework.com/v3/directline';
+            if (k === 'directline') d.baseUrl = DEFAULT_DL();
+            else if (/botframework/.test(d.baseUrl || '')) d.baseUrl = '';
+            if (k === 'ollama') d.auth = 'none';
+            else if (k === 'openai-compatible' && d.auth === 'none' && !/localhost|127\.0\.0\.1/.test(d.baseUrl || '')) d.auth = 'bearer';
             render();
           },
         },
-        icon(ic),
-        h('strong', {}, title),
-        h('small', {}, sub),
+        icon(KINDS[k].icon),
+        h('strong', {}, KINDS[k].label),
+        h('small', {}, KINDS[k].sub),
       );
 
     const body = h('div', { class: 'drawer-body' });
-    body.append(
-      h('div', { class: 'tiles' }, kindTile('directline', 'Copilot Studio', 'Direct Line · segredo do canal Web', 'cloud'), kindTile('openai', 'API HTTP', 'Compatível com OpenAI (chat/completions)', 'spark')),
-      field('Nome', h('input', { id: 'f-name', value: d.name || '', placeholder: d.kind === 'directline' ? 'Ex.: Orquestrador' : 'Ex.: GPT-4o', oninput: set('name'), maxlength: '60' })),
-    );
-    if (d.kind === 'directline') {
-      body.append(
-        field('Endpoint Direct Line', h('input', { value: d.endpoint || '', oninput: set('endpoint'), spellcheck: 'false' }), 'Padrão global. Use o regional se o seu ambiente exigir (ex.: europe.directline.botframework.com).'),
-        field('User ID (opcional)', h('input', { value: d.userId || '', placeholder: state.settings.userId || 'vscode-user', oninput: set('userId') }), 'Vai em from.id das mensagens.'),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.discardGreeting !== false, onchange: set('discardGreeting') }), 'Descartar a saudação inicial do agente'),
-      );
-    } else {
+    body.append(h('div', { class: 'tiles four' }, ...Object.keys(KINDS).map(kindTile)));
+    if (isNew && d.kind !== 'directline') {
       body.append(
         h(
           'div',
@@ -460,12 +803,13 @@
               'button',
               {
                 type: 'button',
-                class: 'chip-btn',
+                class: `chip-btn${d.baseUrl === p.baseUrl ? ' on' : ''}`,
                 onclick: () => {
-                  d.endpoint = p.endpoint;
-                  d.auth = p.auth;
-                  if (p.model || !d.model) d.model = p.model;
-                  if (!d.name) d.name = p.label.replace(/ \(local\)/, '');
+                  d.kind = p.kind;
+                  d.baseUrl = p.baseUrl;
+                  d.auth = p.auth || d.auth;
+                  d.modelHint = p.modelHint || '';
+                  if (!d.name || PRESETS.some((x) => (x.name || x.label) === d.name)) d.name = p.name || p.label;
                   render();
                 },
               },
@@ -473,39 +817,95 @@
             ),
           ),
         ),
-        field('URL base', h('input', { value: d.endpoint || '', placeholder: 'https://api.openai.com/v1', oninput: set('endpoint'), spellcheck: 'false' }), 'Termina em /v1, ou a URL completa de …/chat/completions.'),
+      );
+    }
+    body.append(field('Nome', h('input', { id: 'p-name', value: d.name || '', placeholder: d.kind === 'directline' ? 'Ex.: Orquestrador' : 'Ex.: OmniRoute', oninput: set('name'), maxlength: '60' })));
+    if (d.kind === 'directline') {
+      body.append(
+        field('Endpoint Direct Line', h('input', { value: d.baseUrl || '', oninput: set('baseUrl'), spellcheck: 'false' }), 'Padrão global. Use o regional se o seu ambiente exigir (ex.: europe.directline.botframework.com).'),
+        field('User ID (opcional)', h('input', { value: d.userId || '', placeholder: state.settings.userId || 'vscode-user', oninput: set('userId') }), 'Vai em from.id das mensagens.'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.discardGreeting !== false, onchange: set('discardGreeting') }), 'Descartar a saudação inicial do agente'),
+      );
+    } else {
+      const urlHint = {
+        'openai-compatible': 'Termina em /v1 (ou a URL completa de …/chat/completions). http:// só para localhost.',
+        anthropic: 'Normalmente https://api.anthropic.com',
+        ollama: 'Normalmente http://localhost:11434',
+      }[d.kind];
+      body.append(field('URL base', h('input', { value: d.baseUrl || '', placeholder: d.kind === 'ollama' ? 'http://localhost:11434' : d.kind === 'anthropic' ? 'https://api.anthropic.com' : 'https://…/v1', oninput: set('baseUrl'), spellcheck: 'false' }), urlHint));
+      const authSel =
+        d.kind === 'openai-compatible'
+          ? field(
+              'Autenticação',
+              h(
+                'select',
+                { onchange: set('auth') },
+                h('option', { value: 'bearer', selected: (d.auth || 'bearer') === 'bearer' }, 'Bearer (Authorization)'),
+                h('option', { value: 'api-key', selected: d.auth === 'api-key' }, 'Cabeçalho api-key (Azure)'),
+                h('option', { value: 'none', selected: d.auth === 'none' }, 'Nenhuma (local)'),
+              ),
+            )
+          : d.kind === 'ollama'
+            ? field(
+                'Autenticação',
+                h('select', { onchange: set('auth') }, h('option', { value: 'none', selected: d.auth !== 'bearer' }, 'Nenhuma (local)'), h('option', { value: 'bearer', selected: d.auth === 'bearer' }, 'Bearer (proxy com chave)')),
+              )
+            : field('Autenticação', h('input', { value: 'x-api-key (chave da Anthropic)', disabled: true }));
+      body.append(
         h(
           'div',
           { class: 'row2' },
-          field('Modelo', h('input', { value: d.model || '', placeholder: 'gpt-4o-mini', oninput: set('model'), spellcheck: 'false' })),
-          field(
-            'Autenticação',
-            h(
-              'select',
-              { onchange: set('auth') },
-              h('option', { value: 'bearer', selected: (d.auth || 'bearer') === 'bearer' }, 'Bearer (Authorization)'),
-              h('option', { value: 'api-key', selected: d.auth === 'api-key' }, 'Cabeçalho api-key (Azure)'),
-              h('option', { value: 'none', selected: d.auth === 'none' }, 'Nenhuma (local)'),
-            ),
-          ),
+          modelField('Modelo padrão (opcional)', d.id, d.defaultModel, set('defaultModel'), d.modelHint ? `Ex.: ${d.modelHint}` : 'Escolha da lista ou digite', d.id ? '' : 'Salve e informe a chave para buscar a lista do provedor.'),
+          authSel,
         ),
-        field('Instruções do sistema (opcional)', h('textarea', { rows: '4', placeholder: 'Ex.: Você é um especialista em Terraform no Azure. Responda em português.', oninput: set('systemPrompt') }, d.systemPrompt || '')),
+        field('Cabeçalhos extras (opcional)', h('textarea', { rows: '2', placeholder: 'Nome: valor (um por linha). Não coloque chaves aqui.', oninput: set('headersText'), spellcheck: 'false' }, d.headersText || ''), 'Ex.: HTTP-Referer no OpenRouter. Authorization/api-key são recusados: a chave vai no cofre.'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.stream !== false, onchange: set('stream') }), 'Mostrar a resposta enquanto é gerada (streaming)'),
       );
+    }
+    if (isNew && !drawer.returnTo) {
+      body.append(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.createAgent, onchange: set('createAgent') }), 'Criar também um agente com este nome'));
     }
     if (drawer.error) body.appendChild(h('div', { class: 'form-error' }, icon('warn'), drawer.error));
 
     const save = async () => {
       drawer.error = '';
       try {
-        const saved = await api('saveAgent', { agent: d });
-        const needs = saved.kind === 'directline' || (saved.auth || 'bearer') !== 'none';
+        const input = {
+          id: d.id,
+          name: d.name,
+          kind: d.kind,
+          baseUrl: d.baseUrl,
+          auth: d.auth,
+          defaultModel: d.defaultModel,
+          stream: d.stream,
+          userId: d.userId,
+          discardGreeting: d.discardGreeting,
+          headers: d.kind === 'directline' ? undefined : parseHeaders(d.headersText),
+        };
+        const saved = await api('saveProvider', { provider: input });
+        const returnTo = drawer.returnTo;
+        const createAgent = isNew && !returnTo && d.createAgent;
         drawer = null;
-        toast(isNew ? `"${saved.name}" adicionado.` : `"${saved.name}" atualizado.`);
+        let agentMsg = '';
+        if (createAgent) {
+          try {
+            await api('saveAgent', { agent: { name: saved.name, providerId: saved.id } });
+            agentMsg = ' Agente criado.';
+          } catch (e) {
+            agentMsg = ` Agente não criado: ${e.message}`;
+          }
+        }
+        toast(isNew ? `Provedor "${saved.name}" adicionado.${agentMsg}` : `"${saved.name}" atualizado.`);
         await refresh();
-        if (isNew && needs) {
-          if (IN_VSCODE) setSecret(saved);
-          else toast(`Último passo: clique em "Definir segredo" no cartão de "${saved.name}".`);
+        if (returnTo) {
+          drawer = returnTo;
+          drawer.draft.providerId = saved.id;
+          render();
+        }
+        const prov = providerById(saved.id);
+        if (isNew && prov && prov.needsSecret && !prov.hasSecret) {
+          if (IN_VSCODE) setSecret(prov);
+          else toast(`Último passo: clique em "Definir chave" no cartão de "${prov.name}".`);
         }
       } catch (e) {
         drawer.error = e.message;
@@ -513,29 +913,8 @@
       }
     };
 
-    return h(
-      'div',
-      { class: 'drawer-root', onmousedown: (e) => e.target.classList.contains('drawer-root') && closeDrawer() },
-      h(
-        'aside',
-        { class: 'drawer', role: 'dialog', 'aria-label': isNew ? 'Novo agente' : 'Editar agente' },
-        h('div', { class: 'drawer-head' }, h('h2', {}, isNew ? 'Novo agente' : `Editar ${d.name}`), h('button', { class: 'icon-btn', title: 'Fechar (Esc)', onclick: closeDrawer }, icon('x'))),
-        body,
-        h(
-          'div',
-          { class: 'drawer-foot' },
-          h('span', { class: 'muted small' }, icon('lock'), d.kind === 'directline' ? 'O segredo é pedido no VS Code depois de salvar.' : 'A chave é pedida no VS Code depois de salvar.'),
-          h('span', { class: 'spacer' }),
-          h('button', { class: 'btn', onclick: closeDrawer }, 'Cancelar'),
-          h('button', { class: 'btn primary', onclick: save }, isNew ? 'Adicionar agente' : 'Salvar'),
-        ),
-      ),
-    );
-  }
-
-  function closeDrawer() {
-    drawer = null;
-    render();
+    const note = d.kind === 'directline' ? 'O segredo é pedido no VS Code depois de salvar.' : d.kind === 'ollama' && d.auth !== 'bearer' ? 'Ollama local não usa chave.' : 'A chave é pedida no VS Code depois de salvar.';
+    return drawerShell(isNew ? 'Novo provedor' : `Editar ${d.name}`, body, h('span', { class: 'muted small' }, icon('lock'), note), isNew ? 'Adicionar provedor' : 'Salvar', save);
   }
 
   // ------------------------------------------------------------------ fluxos (lista)
@@ -790,7 +1169,7 @@
           },
           icon('grip'),
           avatar(a),
-          h('div', { class: 'node-text' }, h('strong', {}, a.name), h('small', {}, a.kind === 'directline' ? 'Copilot Studio' : a.model || 'API HTTP')),
+          h('div', { class: 'node-text' }, h('strong', {}, a.name), h('small', {}, a.providerKind === 'directline' ? 'Copilot Studio' : a.effectiveModel || a.providerName || 'modelo padrão')),
           h('button', { class: 'icon-btn xs', title: 'Tirar da etapa', onclick: () => (st.agentIds.splice(k, 1), render()) }, icon('x')),
         ),
       );
@@ -1087,7 +1466,7 @@
       state = m.state;
       render();
     } else if (m.type === 'goto') {
-      go(m.section === 'flows' ? 'flows' : m.section === 'settings' ? 'settings' : 'agents');
+      go(['flows', 'settings', 'providers'].includes(m.section) ? m.section : 'agents');
     }
   });
 
@@ -1097,7 +1476,7 @@
       modalRoot.hidden = true;
       return;
     }
-    if (drawer && drawer.kind === 'agent') closeDrawer();
+    if (drawer && (drawer.kind === 'agent' || drawer.kind === 'provider')) closeDrawer();
   });
 
   if (!IN_VSCODE) {
@@ -1105,6 +1484,8 @@
     window.addEventListener('focus', refresh);
     setInterval(() => document.visibilityState === 'visible' && !drawer && !editing() && !settingsDirty && refresh(), 5000);
   }
+
+  if (['agents', 'providers', 'flows', 'settings'].includes(initialHash)) tab = initialHash;
 
   render();
   refresh();

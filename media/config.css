@@ -345,3 +345,35 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .path-row input { flex: 1; min-width: 0; }
 .profile-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
 .warn-text { color: var(--warn); font-weight: 600; }
+
+/* ---- provedores */
+.pill.openai-compatible { color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent); }
+.pill.anthropic { color: var(--c5); background: color-mix(in srgb, var(--c5) 14%, transparent); }
+.pill.ollama { color: var(--c2); background: color-mix(in srgb, var(--c2) 14%, transparent); }
+button.pill.link { border: none; cursor: pointer; font-family: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.pill.link:hover { text-decoration: underline; }
+.prov-icon {
+  width: 42px; height: 42px; flex: none; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent);
+}
+.prov-icon.directline { color: var(--c0); background: color-mix(in srgb, var(--c0) 14%, transparent); }
+.prov-icon.anthropic { color: var(--c5); background: color-mix(in srgb, var(--c5) 14%, transparent); }
+.prov-icon.ollama { color: var(--c2); background: color-mix(in srgb, var(--c2) 14%, transparent); }
+.prov-icon svg { width: 20px; height: 20px; }
+.card .card-sub { margin: -4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiles.four .tile:disabled { opacity: 0.4; cursor: not-allowed; }
+.chip-btn.on { border-color: var(--accent); color: var(--accent); }
+.input-row { display: flex; gap: 6px; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row .btn { flex: none; }
+.hint.err { color: var(--danger); }
+.model-list { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 8px; border-radius: 8px; background: var(--surface-2); }
+.model-list .label { width: 100%; font-size: 0.8em; }
+.model-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: 0.78em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-chip:hover { border-color: var(--accent); color: var(--accent); }
+.model-chip.combo { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); }
+.model-chip .tag { font-family: inherit; font-size: 0.85em; padding: 0 5px; border-radius: 6px; color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }

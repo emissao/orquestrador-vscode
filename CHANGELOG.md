@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.0 — em desenvolvimento
+
+### Novidades
+- **Provedores de IA**: nova aba **Provedores** nas configurações. Um provedor é onde o modelo roda (URL, tipo e chave); vários agentes podem usar o mesmo provedor com modelos e instruções diferentes.
+- Tipos de provedor: **OpenAI-compatible** (OpenAI, Azure OpenAI, OmniRoute, OpenRouter, Groq, DeepSeek, Moonshot, Gemini, LM Studio…), **Anthropic**, **Ollama** e **Copilot Studio** (Direct Line, que continua funcionando como antes).
+- **Modelo por agente**: o agente escolhe o provedor e o modelo, com a lista vinda do próprio provedor (`/models`; no OmniRoute aparecem os combos). Modelo vazio usa o padrão do provedor.
+- Atalhos de URL para os provedores mais comuns, sem nenhum modelo fixo no código.
+- Cabeçalhos extras por provedor (ex.: `HTTP-Referer` do OpenRouter). Cabeçalhos de autenticação são recusados: a chave fica sempre no cofre.
+- As APIs que informam uso de tokens passam a devolvê-lo (base para mostrar tokens por resposta).
+
+### Mudanças
+- As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.
+- `profile.json` passa para a versão 2 do formato (com `providers`). Profiles da 2.1 são migrados ao carregar e regravados no formato novo.
+- Remover um agente não apaga mais a chave (ela é do provedor). Um provedor em uso por agentes não pode ser removido.
+
 ## 2.1.0 — 2026-12-05
 
 ### Novidades

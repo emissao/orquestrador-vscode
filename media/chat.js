@@ -464,9 +464,11 @@
         b.dataset.action = 'retry';
         eb.appendChild(b);
       }
-      if (/Agentes/.test(m.text)) {
-        const b = withIcon('button', 'btn small secondary', ICON.gear, 'Abrir Agentes');
+      if (/Provedores|Agentes/.test(m.text)) {
+        const prov = /Provedores/.test(m.text);
+        const b = withIcon('button', 'btn small secondary', ICON.gear, prov ? 'Abrir Provedores' : 'Abrir Agentes');
         b.dataset.action = 'open-agents';
+        b.dataset.section = prov ? 'providers' : 'agents';
         eb.appendChild(b);
       }
       card.appendChild(eb);
@@ -688,18 +690,22 @@
   }
 
   let toastTimer;
+  let toastSection = 'agents';
   function toast(text, level, action) {
     $('toast-text').textContent = text;
     toastEl.className = level === 'warn' ? 'warn' : '';
     const act = $('toast-action');
     act.hidden = !action;
-    if (action === 'agents') act.textContent = 'Abrir Agentes';
+    if (action) {
+      toastSection = action;
+      act.textContent = action === 'providers' ? 'Abrir Provedores' : 'Abrir Agentes';
+    }
     toastEl.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toastEl.hidden = true), action ? 8000 : 4500);
   }
   $('toast-action').addEventListener('click', () => {
-    post({ type: 'openConfig', section: 'agents' });
+    post({ type: 'openConfig', section: toastSection });
     toastEl.hidden = true;
   });
 
@@ -991,7 +997,7 @@
       return;
     }
     if (action === 'open-agents') {
-      post({ type: 'openConfig', section: 'agents' });
+      post({ type: 'openConfig', section: b.dataset.section || 'agents' });
       return;
     }
     if (action === 'dismiss-ask') {

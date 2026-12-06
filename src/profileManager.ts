@@ -13,8 +13,8 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { AgentConfig, AgentStore, needsSecret } from './agents';
-import { PROFILE_FILE, README_FILE, ProfileData, SETTINGS_KEYS, parseProfile, profileReadme, serializeProfile } from './profile';
+import { AgentStore, needsSecret, ProviderConfig } from './agents';
+import { PROFILE_FILE, PROFILE_VERSION, README_FILE, ProfileData, SETTINGS_KEYS, parseProfile, profileReadme, serializeProfile } from './profile';
 
 const PATH_KEY = 'orquestrador.profilePath.v1';
 
@@ -32,8 +32,8 @@ export interface ProfileStatus {
 export interface ProfileHooks {
   /** A configuração foi trocada pelo conteúdo de um profile. */
   onApplied: () => Promise<void>;
-  /** Agentes que precisam de chave e não têm (profile carregado sem as chaves). */
-  askMissingSecrets: (agents: AgentConfig[]) => Promise<void>;
+  /** Provedores que precisam de chave e não têm (profile carregado sem as chaves). */
+  askMissingSecrets: (providers: ProviderConfig[]) => Promise<void>;
 }
 
 interface Log {
@@ -46,6 +46,8 @@ export class ProfileManager {
   private broken?: string;
   private includeSecrets = false;
   private applying = 0;
+  /** O arquivo carregado estava num formato antigo: regravar no atual. */
+  private rewritePending = false;
   private lastWritten?: string;
   private updatedAt?: string;
   private writeTimer?: NodeJS.Timeout;
@@ -93,6 +95,7 @@ export class ProfileManager {
       }
     }
     this.ready = true;
+    if (this.rewritePending) this.scheduleWrite();
     this.watch();
   }
 
@@ -152,6 +155,7 @@ export class ProfileManager {
     await fsp.rename(tmp, this.file);
     this.lastWritten = text;
     this.updatedAt = data.updatedAt;
+    this.rewritePending = false;
   }
 
   private async snapshot(): Promise<ProfileData> {
@@ -161,22 +165,23 @@ export class ProfileManager {
       const v = cfg.get<string | number | boolean>(k);
       if (v !== undefined && v !== null) settings[k] = v;
     }
-    const agents = this.store.list();
+    const providers = this.store.providers();
     let secrets: Record<string, string> | undefined;
     if (this.includeSecrets) {
       secrets = {};
-      for (const a of agents) {
-        if (!needsSecret(a)) continue;
-        const v = await this.store.getSecret(a.id);
-        if (v) secrets[a.id] = v;
+      for (const p of providers) {
+        if (!needsSecret(p)) continue;
+        const v = await this.store.getSecret(p.id);
+        if (v) secrets[p.id] = v;
       }
     }
     return {
       format: 'orquestrador-profile',
-      version: 1,
+      version: PROFILE_VERSION,
       updatedAt: '',
       settings,
-      agents,
+      providers,
+      agents: this.store.list(),
       flows: this.store.flows(),
       selection: this.store.selection(),
       includeSecrets: this.includeSecrets,
@@ -217,12 +222,19 @@ export class ProfileManager {
     } finally {
       this.applying--;
     }
+    // Formato antigo: regrava já no formato atual.
+    if (data.migratedFrom) {
+      this.log.info(`profile migrado do formato ${data.migratedFrom} para o ${PROFILE_VERSION}`);
+      this.rewritePending = true;
+      this.scheduleWrite();
+    }
     await this.hooks.onApplied();
   }
 
   private async askMissing(): Promise<void> {
-    const missing: AgentConfig[] = [];
-    for (const a of this.store.list()) if (needsSecret(a) && !(await this.store.hasSecret(a.id))) missing.push(a);
+    const missing: ProviderConfig[] = [];
+    const used = new Set(this.store.list().map((a) => a.providerId));
+    for (const p of this.store.providers()) if (used.has(p.id) && needsSecret(p) && !(await this.store.hasSecret(p.id))) missing.push(p);
     if (missing.length) await this.hooks.askMissingSecrets(missing);
   }
 

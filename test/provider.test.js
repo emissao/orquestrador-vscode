@@ -39,16 +39,27 @@ async function setup(agents = [], opts = {}) {
   const v = vscode.makeView();
   p.resolveWebviewView(v.view);
   const ids = {};
+  const pids = {};
   for (const a of agents) {
-    const saved = await p.store.save(a);
-    if (a.secret !== null) await p.store.setSecret(saved.id, a.secret ?? (a.kind === 'openai' ? oa.KEY : dl.SECRET));
+    // Cada agente de teste ganha um provedor com o mesmo nome.
+    const prov = await p.store.saveProvider({
+      name: a.name,
+      kind: a.kind === 'openai' ? 'openai-compatible' : 'directline',
+      baseUrl: a.endpoint,
+      auth: a.auth,
+      userId: a.userId,
+      discardGreeting: a.discardGreeting,
+    });
+    const saved = await p.store.save({ name: a.name, providerId: prov.id, model: a.model, systemPrompt: a.systemPrompt });
+    if (a.secret !== null) await p.store.setSecret(prov.id, a.secret ?? (a.kind === 'openai' ? oa.KEY : dl.SECRET));
     ids[a.name] = saved.id;
+    pids[a.name] = prov.id;
   }
   if (opts.select) await p.store.setSelection(opts.select(ids));
   if (opts.profile !== false) await p.initProfile();
   const init = v.waitFor((m) => m.type === 'init');
   v.send({ type: 'ready' });
-  return { p, v, ctx, ids, init: await init };
+  return { p, v, ctx, ids, pids, init: await init };
 }
 const DL = (name = 'Orquestrador', extra = {}) => ({ name, kind: 'directline', endpoint: dlServer.url, discardGreeting: false, ...extra });
 const GPT = (name = 'GPT', extra = {}) => ({ name, kind: 'openai', endpoint: oaServer.url, model: 'gpt-test', auth: 'bearer', ...extra });
@@ -89,8 +100,8 @@ test('migração da v1: segredo único vira o agente "Orquestrador"', async () =
   assert.equal(await p.store.migrateLegacy(dlServer.url), true);
   const [a] = p.store.list();
   assert.equal(a.name, 'Orquestrador');
-  assert.equal(a.kind, 'directline');
-  assert.equal(await p.store.getSecret(a.id), 'segredo-antigo');
+  assert.equal(p.store.providerOf(a).kind, 'directline');
+  assert.equal(await p.store.getSecret(a.providerId), 'segredo-antigo');
   assert.equal(ctx.secrets._map.has(LEGACY_SECRET_KEY), false);
   assert.deepEqual(p.store.selection().ids, [a.id]);
   assert.equal(await p.store.migrateLegacy(dlServer.url), false, 'idempotente');
@@ -192,7 +203,7 @@ test('falta segredo: avisa e não envia', async () => {
   ask(v, 'oi');
   const toast = await t;
   assert.match(toast.text, /SemChave/);
-  assert.equal(toast.action, 'agents');
+  assert.equal(toast.action, 'providers');
   assert.ok(!v.posted.some((m) => m.type === 'append'));
 });
 
@@ -261,7 +272,7 @@ test('digitação assistida: editor (posição, seleção, um único desfazer), 
 });
 
 test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada de segredo', async () => {
-  const { v, p, ids, ctx } = await setup([DL(), GPT()]);
+  const { v, p, ids, pids, ctx } = await setup([DL(), GPT()]);
   p.openConfig('flows');
   const panel = vscode.__calls.panels.at(-1).panel;
   assert.match(panel.webview.html, /default-src 'none'/);
@@ -304,7 +315,7 @@ test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada d
   vscode.__warnAnswers.push('Salvar mesmo assim');
   const ss = await call('setSecret', { id: ids.GPT });
   assert.equal(ss.outcome, 'saved');
-  assert.equal(ctx.secrets._map.get(secretKeyFor(ids.GPT)), 'novo-segredo');
+  assert.equal(ctx.secrets._map.get(secretKeyFor(pids.GPT)), 'novo-segredo');
   assert.match(vscode.__calls.inputBox.at(-1), /Chave da API — GPT/);
 
   const t = await call('testAgent', { id: ids.Orquestrador });
@@ -315,7 +326,7 @@ test('app de configuração (aba do VS Code): RPC, fluxo, preferências e nada d
   await call('deleteAgent', { id: ids.Orquestrador });
   const after = await call('getState');
   assert.deepEqual(after.flows[0].stages, [{ agentIds: [ids.GPT] }]);
-  assert.equal(ctx.secrets._map.has(secretKeyFor(ids.Orquestrador)), false);
+  assert.equal(ctx.secrets._map.has(secretKeyFor(pids.Orquestrador)), true, 'a chave é do provedor, que continua');
   await assert.rejects(call('metodoInventado'), /desconhecido/);
 });
 
@@ -418,12 +429,13 @@ test('em sequência: arquivos da primeira resposta seguem anexados para a próxi
 });
 
 test('chave nas configurações: mascarada, mostrar só no VS Code, copiar, trocar com teste e remover', async () => {
-  const { p, ids, ctx } = await setup([DL(), GPT('Longa', { secret: LONG_KEY })]);
+  const { p, ids, pids, ctx } = await setup([DL(), GPT('Longa', { secret: LONG_KEY })]);
   const call = configCaller(p);
   const st = await call('getState');
-  const longa = st.agents.find((a) => a.name === 'Longa');
+  const longa = st.providers.find((a) => a.name === 'Longa');
   assert.equal(longa.secretMask, 'sk-proj-****…1234');
-  assert.equal(st.agents.find((a) => a.name === 'Orquestrador').secretMask, '••••••••', 'chave curta não mostra nada');
+  assert.deepEqual(longa.usedBy, ['Longa']);
+  assert.equal(st.providers.find((a) => a.name === 'Orquestrador').secretMask, '••••••••', 'chave curta não mostra nada');
   assert.ok(!JSON.stringify(st).includes('abcdefghijklmnop') && !JSON.stringify(st).includes(dl.SECRET), 'estado só com máscara');
 
   // Mostrar: só na aba do VS Code; no navegador é recusado.
@@ -446,16 +458,17 @@ test('chave nas configurações: mascarada, mostrar só no VS Code, copiar, troc
   vscode.__inputQueue.push('segredo-errado-123');
   const r = await call('setSecret', { id: ids.Orquestrador });
   assert.equal(r.outcome, 'not-saved');
-  assert.equal(ctx.secrets._map.get(secretKeyFor(ids.Orquestrador)), dl.SECRET);
+  assert.equal(ctx.secrets._map.get(secretKeyFor(pids.Orquestrador)), dl.SECRET);
   assert.match(vscode.__calls.warn.at(-1), /teste com a nova chave de "Orquestrador" falhou/);
   assert.ok(!vscode.__calls.warn.join('\n').includes('segredo-errado-123'));
 
   // Remover.
-  const after = await call('clearSecret', { id: ids.Longa });
-  const a2 = after.agents.find((a) => a.name === 'Longa');
+  const after = await call('clearSecret', { id: pids.Longa });
+  const a2 = after.providers.find((a) => a.name === 'Longa');
   assert.equal(a2.hasSecret, false);
   assert.equal(a2.secretMask, undefined);
-  assert.equal(ctx.secrets._map.has(secretKeyFor(ids.Longa)), false);
+  assert.equal(after.agents.find((a) => a.name === 'Longa').hasSecret, false);
+  assert.equal(ctx.secrets._map.has(secretKeyFor(pids.Longa)), false);
   await assert.rejects(call('revealSecret', { id: ids.Longa }), /não tem chave/);
 });
 
@@ -465,8 +478,9 @@ test('profile: criado na pasta padrão, sem chaves, e sincronizado com as config
   const call = configCaller(p);
   let prof = readProfile(dir);
   assert.equal(prof.format, 'orquestrador-profile');
-  assert.equal(prof.version, 1);
+  assert.equal(prof.version, 2);
   assert.deepEqual(prof.agents.map((a) => a.name), ['Orquestrador', 'GPT']);
+  assert.deepEqual(prof.providers.map((a) => a.kind), ['directline', 'openai-compatible']);
   assert.equal(prof.includeSecrets, false);
   assert.equal(prof.secrets, undefined);
   const raw = fs.readFileSync(path.join(dir, 'profile.json'), 'utf8');
@@ -538,6 +552,7 @@ test('profile portátil: outra máquina aponta para a pasta copiada e fica com a
   r = await callB('setProfilePath', { path: copy });
   assert.equal(r.changed, true);
   assert.deepEqual(B.p.store.list(), A.p.store.list());
+  assert.deepEqual(B.p.store.providers(), A.p.store.providers());
   assert.deepEqual(B.p.store.flows(), A.p.store.flows());
   assert.equal(vscode.__config.idleSeconds, 3);
   vscode.__config.idleSeconds = 0.3;
@@ -577,7 +592,7 @@ test('incluir chaves no profile: confirmação explícita, levadas para outra m�
   assert.equal(r.state.profile.includeSecrets, true);
   let prof = readProfile(dirA);
   assert.equal(prof.includeSecrets, true);
-  assert.equal(prof.secrets[A.ids.Orquestrador], dl.SECRET);
+  assert.equal(prof.secrets[A.pids.Orquestrador], dl.SECRET);
 
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-copia-'));
   fs.cpSync(dirA, copy, { recursive: true });
@@ -585,7 +600,7 @@ test('incluir chaves no profile: confirmação explícita, levadas para outra m�
   const infos = vscode.__calls.info.length;
   vscode.__warnAnswers.push('Carregar');
   await configCaller(B.p)('setProfilePath', { path: copy });
-  assert.equal(await B.p.store.getSecret(A.ids.Orquestrador), dl.SECRET);
+  assert.equal(await B.p.store.getSecret(A.pids.Orquestrador), dl.SECRET);
   await new Promise((res) => setTimeout(res, 20));
   assert.ok(!vscode.__calls.info.slice(infos).some((m) => /falta a chave/.test(m)), 'com as chaves, não pede nada');
 
@@ -593,9 +608,9 @@ test('incluir chaves no profile: confirmação explícita, levadas para outra m�
   vscode.__inputQueue.push(dl.SECRET + '-x');
   vscode.__warnAnswers.push('Salvar mesmo assim');
   await callA('setSecret', { id: A.ids.Orquestrador });
-  await A.p.onSecretChanged(secretKeyFor(A.ids.Orquestrador));
+  await A.p.onSecretChanged(secretKeyFor(A.pids.Orquestrador));
   await settle(A.p);
-  assert.equal(readProfile(dirA).secrets[A.ids.Orquestrador], dl.SECRET + '-x');
+  assert.equal(readProfile(dirA).secrets[A.pids.Orquestrador], dl.SECRET + '-x');
 
   r = await callA('setIncludeSecrets', { on: false });
   assert.equal(r.changed, true);
@@ -603,7 +618,93 @@ test('incluir chaves no profile: confirmação explícita, levadas para outra m�
   assert.equal(prof.includeSecrets, false);
   assert.equal(prof.secrets, undefined);
   assert.ok(!fs.readFileSync(path.join(dirA, 'profile.json'), 'utf8').includes(dl.SECRET));
-  assert.equal(await A.p.store.getSecret(A.ids.Orquestrador), dl.SECRET + '-x', 'continua no cofre');
+  assert.equal(await A.p.store.getSecret(A.pids.Orquestrador), dl.SECRET + '-x', 'continua no cofre');
+});
+
+test('provedores na tela: criar, listar modelos, testar, dois agentes no mesmo provedor e remoção protegida', async () => {
+  const { p, ctx } = await setup([]);
+  const call = configCaller(p);
+  await assert.rejects(call('saveProvider', { provider: { name: 'X', kind: 'openai-compatible', baseUrl: 'http://remoto.com/v1' } }), /https/);
+  await assert.rejects(call('saveProvider', { provider: { name: 'X', kind: 'openai-compatible', baseUrl: oaServer.url, headers: { Authorization: 'Bearer x' } } }), /cofre/);
+  const prov = await call('saveProvider', { provider: { name: 'Mock', kind: 'openai-compatible', baseUrl: oaServer.url, defaultModel: 'gpt-mini' } });
+
+  // Sem chave: a lista falha com mensagem clara; com a chave, lista e testa.
+  assert.match((await call('listModels', { id: prov.id })).text, /Chave da API não configurada/);
+  await p.store.setSecret(prov.id, oa.KEY);
+  assert.equal(ctx.secrets._map.get(secretKeyFor(prov.id)), oa.KEY);
+  const lm = await call('listModels', { id: prov.id });
+  assert.deepEqual(lm.models.map((m) => m.id), ['gpt-test', 'gpt-mini']);
+  assert.match((await call('testProvider', { id: prov.id })).text, /Conectado · 2 modelo/);
+
+  // Dois agentes no mesmo provedor: um com modelo próprio, outro com o padrão do provedor.
+  const a1 = await call('saveAgent', { agent: { name: 'Teste', providerId: prov.id, model: 'gpt-test', systemPrompt: 'Seja breve.' } });
+  const a2 = await call('saveAgent', { agent: { name: 'Mini', providerId: prov.id } });
+  await p.store.setSelection({ ids: [a1.id, a2.id], mode: 'parallel' });
+  const st = await call('getState');
+  assert.deepEqual(st.providers[0].usedBy, ['Teste', 'Mini']);
+  assert.equal(st.agents.find((a) => a.name === 'Mini').effectiveModel, 'gpt-mini');
+  assert.ok(!JSON.stringify(st).includes(oa.KEY), 'estado sem a chave');
+
+  const v = vscode.makeView();
+  p.resolveWebviewView(v.view);
+  const ready = v.waitFor((m) => m.type === 'init');
+  v.send({ type: 'ready' });
+  await ready;
+  ask(v, 'qual modelo?');
+  await idle(v);
+  const sent = oaServer.state.bodies.slice(-2);
+  assert.deepEqual(sent.map((b) => b.model).sort(), ['gpt-mini', 'gpt-test']);
+  assert.equal(sent.find((b) => b.model === 'gpt-test').messages[0].content, 'Seja breve.');
+  assert.ok(sent.every((b) => b.stream_options && b.stream_options.include_usage), 'pede o uso de tokens');
+
+  await assert.rejects(call('deleteProvider', { id: prov.id }), /usado por: Teste, Mini/);
+  await call('deleteAgent', { id: a1.id });
+  await call('deleteAgent', { id: a2.id });
+  await call('deleteProvider', { id: prov.id });
+  assert.equal(ctx.secrets._map.has(secretKeyFor(prov.id)), false, 'chave apagada junto com o provedor');
+});
+
+test('atualização da 2.1: agentes e profile antigos são migrados, com as chaves', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-profile-'));
+  const legacyAgents = [
+    { id: 'a1', name: 'Orquestrador', kind: 'directline', color: 0, endpoint: dlServer.url, discardGreeting: false },
+    { id: 'a2', name: 'GPT', kind: 'openai', color: 1, endpoint: oaServer.url, model: 'gpt-test', auth: 'bearer', stream: true },
+  ];
+  // profile.json da 2.1 (v1) na pasta e os agentes antigos no globalState.
+  fs.writeFileSync(
+    path.join(dir, 'profile.json'),
+    JSON.stringify({ format: 'orquestrador-profile', version: 1, updatedAt: '', settings: {}, agents: legacyAgents, flows: [{ id: 'f1', name: 'F', stages: [{ agentIds: ['a2'] }, { agentIds: ['a1'] }] }], selection: { ids: ['a1'], mode: 'parallel' }, includeSecrets: false }),
+  );
+  const globalStore = new Map([['orquestrador.agents.v1', JSON.stringify(legacyAgents)]]);
+  const ctx = vscode.makeContext({ 'orquestrador.agentSecret.a1': dl.SECRET, 'orquestrador.agentSecret.a2': oa.KEY }, new Map(), globalStore);
+  const { p, v } = await (async () => {
+    process.env.ORQUESTRADOR_PROFILE_DIR = dir;
+    const p = new ChatViewProvider(ctx, vscode.log);
+    assert.equal(await p.store.migrateAgentsV1(), 2);
+    await p.initProfile();
+    const v = vscode.makeView();
+    p.resolveWebviewView(v.view);
+    return { p, v };
+  })();
+  assert.deepEqual(p.store.providers().map((x) => [x.id, x.kind]), [['p-a1', 'directline'], ['p-a2', 'openai-compatible']]);
+  assert.equal(await p.store.getSecret('p-a1'), dl.SECRET);
+  assert.equal(await p.store.getSecret('p-a2'), oa.KEY);
+  assert.ok(![...ctx.secrets._map.keys()].some((k) => k.startsWith('orquestrador.agentSecret.')), 'chaves antigas removidas');
+  assert.deepEqual(p.store.flows()[0].stages, [{ agentIds: ['a2'] }, { agentIds: ['a1'] }]);
+  await settle(p);
+  const prof = readProfile(dir);
+  assert.equal(prof.version, 2, 'profile regravado no formato novo');
+  assert.equal(prof.providers.length, 2);
+  assert.ok(!fs.readFileSync(path.join(dir, 'profile.json'), 'utf8').includes(oa.KEY));
+
+  // E continua conversando com os dois.
+  const ready = v.waitFor((m) => m.type === 'init');
+  v.send({ type: 'ready' });
+  await ready;
+  await p.store.setSelection({ ids: ['a1', 'a2'], mode: 'parallel' });
+  ask(v, 'oi depois da migração');
+  await idle(v);
+  assert.deepEqual(bots(v).map((b) => b.agentName).sort(), ['GPT', 'Orquestrador']);
 });
 
 test('log do host sem segredo, chave nem conteúdo', () => {

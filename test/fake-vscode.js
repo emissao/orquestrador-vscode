@@ -209,7 +209,8 @@ const api = {
 function memento(store) {
   return {
     get: (k, d) => (store.has(k) ? JSON.parse(store.get(k)) : d),
-    update: async (k, v) => store.set(k, JSON.stringify(v)),
+    // Como no VS Code: gravar undefined apaga a chave.
+    update: async (k, v) => (v === undefined ? store.delete(k) : store.set(k, JSON.stringify(v))),
     _store: store,
   };
 }

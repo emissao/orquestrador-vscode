@@ -98,13 +98,13 @@
       },
       {
         "command": "orquestrador.setSecret",
-        "title": "Definir segredo/chave de um agente",
+        "title": "Definir a chave de um provedor",
         "category": "Orquestrador",
         "icon": "$(key)"
       },
       {
         "command": "orquestrador.clearSecret",
-        "title": "Apagar segredo/chave de um agente",
+        "title": "Apagar a chave de um provedor",
         "category": "Orquestrador"
       },
       {

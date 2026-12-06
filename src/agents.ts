@@ -1,25 +1,35 @@
 /**
- * Cadastro de agentes: configuração (sem segredo) em globalState, segredos no SecretStorage.
+ * Cadastro de provedores e agentes: configuração (sem segredo) em globalState, chaves no SecretStorage.
+ * Provedor = onde conectar (URL, tipo, autenticação). Agente = nome + provedor + modelo + prompt.
  * Usa só interfaces mínimas (Memento/SecretStorage) para poder ser testado fora do VS Code.
  */
 import type { BotFile, BotMessage, DirectLineAttachment, SendCallbacks as DLCallbacks } from './directline';
+import { needsProviderSecret, normalizeProvider, ProviderConfig } from './providers/config';
+import type { AuthMode, Usage } from './providers/types';
 
-export type AgentKind = 'directline' | 'openai';
-export type AuthMode = 'bearer' | 'api-key' | 'none';
+export type { ProviderConfig } from './providers/config';
 export type RunMode = 'parallel' | 'chain';
 
 export interface AgentConfig {
   id: string;
   name: string;
-  kind: AgentKind;
   /** Índice da paleta de cores (0–7). */
   color: number;
-  /** Direct Line: base da API. HTTP: URL base (…/v1) ou URL completa de …/chat/completions. */
+  providerId: string;
+  /** Vazio = modelo padrão do provedor. */
+  model?: string;
+  systemPrompt?: string;
+}
+
+/** Formato dos agentes até a 2.1 (URL e autenticação dentro do agente). */
+export interface LegacyAgentConfig {
+  id: string;
+  name: string;
+  kind: 'directline' | 'openai';
+  color: number;
   endpoint: string;
-  // Direct Line
   userId?: string;
   discardGreeting?: boolean;
-  // HTTP compatível com OpenAI
   model?: string;
   auth?: AuthMode;
   systemPrompt?: string;
@@ -54,14 +64,17 @@ export interface SendCallbacks extends DLCallbacks {
 export interface AgentResult {
   text: string;
   messages: BotMessage[];
-  /** Arquivos enviados pelo agente (só Direct Line por enquanto). */
+  /** Arquivos enviados pelo agente (Direct Line). */
   files?: BotFile[];
   elapsedMs: number;
   reconnected: boolean;
   endedBy: 'idle' | 'endOfConversation' | 'timeout' | 'complete';
+  usage?: Usage;
+  /** Modelo que a API diz ter usado. */
+  model?: string;
 }
 
-/** Contrato comum dos clientes (Direct Line e HTTP). */
+/** Contrato comum das sessões de chat. */
 export interface AgentClient {
   send(text: string, attachments: DirectLineAttachment[], callbacks: SendCallbacks, signal?: AbortSignal): Promise<AgentResult>;
   testConnection(signal?: AbortSignal): Promise<string>;
@@ -80,18 +93,51 @@ interface Secrets {
 }
 
 export const LEGACY_SECRET_KEY = 'orquestrador.directLineSecret';
-const AGENTS_KEY = 'orquestrador.agents.v1';
+const LEGACY_AGENTS_KEY = 'orquestrador.agents.v1';
+const PROVIDERS_KEY = 'orquestrador.providers.v1';
+const AGENTS_KEY = 'orquestrador.agents.v2';
 const SELECTION_KEY = 'orquestrador.selection.v1';
 const FLOWS_KEY = 'orquestrador.flows.v1';
 /** Chaves do globalState que fazem parte do profile. */
-export const PROFILE_STATE_KEYS: readonly string[] = [AGENTS_KEY, SELECTION_KEY, FLOWS_KEY];
-const SECRET_PREFIX = 'orquestrador.agentSecret.';
+export const PROFILE_STATE_KEYS: readonly string[] = [PROVIDERS_KEY, AGENTS_KEY, SELECTION_KEY, FLOWS_KEY];
+const SECRET_PREFIX = 'orquestrador.providerSecret.';
+const LEGACY_AGENT_SECRET_PREFIX = 'orquestrador.agentSecret.';
+/** Prefixo dos provedores criados pela migração (p-<id do agente antigo>). */
+const MIGRATED_PREFIX = 'p-';
 
-export const secretKeyFor = (id: string) => SECRET_PREFIX + id;
-export const isAgentSecretKey = (key: string) => key.startsWith(SECRET_PREFIX) || key === LEGACY_SECRET_KEY;
+export const secretKeyFor = (providerId: string) => SECRET_PREFIX + providerId;
+export const isSecretKey = (key: string) => key.startsWith(SECRET_PREFIX) || key.startsWith(LEGACY_AGENT_SECRET_PREFIX) || key === LEGACY_SECRET_KEY;
 
-export function needsSecret(a: AgentConfig): boolean {
-  return a.kind === 'directline' || (a.auth ?? 'bearer') !== 'none';
+export const needsSecret = (p: ProviderConfig) => needsProviderSecret(p);
+
+/** Agentes da 2.1 → provedores + agentes. Determinístico (usado na migração e no profile v1). */
+export function convertLegacyAgents(legacy: LegacyAgentConfig[]): { providers: ProviderConfig[]; agents: AgentConfig[] } {
+  const providers: ProviderConfig[] = [];
+  const agents: AgentConfig[] = [];
+  for (const a of legacy) {
+    const pid = MIGRATED_PREFIX + a.id;
+    if (a.kind === 'directline') {
+      providers.push({
+        id: pid,
+        name: a.name,
+        kind: 'directline',
+        baseUrl: a.endpoint,
+        ...(a.userId ? { userId: a.userId } : {}),
+        discardGreeting: a.discardGreeting !== false,
+      });
+    } else {
+      providers.push({ id: pid, name: a.name, kind: 'openai-compatible', baseUrl: a.endpoint, auth: a.auth ?? 'bearer', stream: a.stream !== false });
+    }
+    agents.push({
+      id: a.id,
+      name: a.name,
+      color: a.color,
+      providerId: pid,
+      ...(a.kind === 'openai' && a.model ? { model: a.model } : {}),
+      ...(a.kind === 'openai' && a.systemPrompt ? { systemPrompt: a.systemPrompt } : {}),
+    });
+  }
+  return { providers, agents };
 }
 
 export class AgentStore {
@@ -100,6 +146,44 @@ export class AgentStore {
     private readonly secrets: Secrets,
     private readonly newId: () => string,
   ) {}
+
+  // ------------------------------------------------------------ provedores
+
+  providers(): ProviderConfig[] {
+    return this.state.get<ProviderConfig[]>(PROVIDERS_KEY, []);
+  }
+
+  provider(id: string): ProviderConfig | undefined {
+    return this.providers().find((p) => p.id === id);
+  }
+
+  /** Provedor do agente. */
+  providerOf(agent: AgentConfig): ProviderConfig | undefined {
+    return this.provider(agent.providerId);
+  }
+
+  async saveProvider(input: Partial<ProviderConfig>): Promise<ProviderConfig> {
+    const list = this.providers();
+    const existing = input.id ? list.find((p) => p.id === input.id) : undefined;
+    const p = normalizeProvider({ ...input, kind: existing?.kind ?? input.kind }, existing?.id ?? this.newId());
+    if (list.some((x) => x.id !== p.id && x.name.toLowerCase() === p.name.toLowerCase())) {
+      throw new Error(`Já existe um provedor chamado "${p.name}".`);
+    }
+    await this.state.update(PROVIDERS_KEY, existing ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p]);
+    return p;
+  }
+
+  /** Recusa se algum agente usa o provedor. */
+  async removeProvider(id: string): Promise<void> {
+    const users = this.list().filter((a) => a.providerId === id);
+    if (users.length) {
+      throw new Error(`Este provedor é usado por: ${users.map((a) => a.name).join(', ')}. Troque o provedor desses agentes ou remova-os antes.`);
+    }
+    await this.state.update(PROVIDERS_KEY, this.providers().filter((p) => p.id !== id));
+    await this.secrets.delete(secretKeyFor(id));
+  }
+
+  // ------------------------------------------------------------ agentes
 
   list(): AgentConfig[] {
     return this.state.get<AgentConfig[]>(AGENTS_KEY, []);
@@ -117,46 +201,23 @@ export class AgentStore {
     if (list.some((a) => a.id !== input.id && a.name.toLowerCase() === name.toLowerCase())) {
       throw new Error(`Já existe um agente chamado "${name}".`);
     }
-    const kind: AgentKind = input.kind === 'openai' ? 'openai' : 'directline';
-    const endpoint = (input.endpoint ?? '').trim();
-    let url: URL;
-    try {
-      url = new URL(endpoint);
-    } catch {
-      throw new Error('Informe uma URL válida (http:// ou https://).');
-    }
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('A URL precisa começar com http:// ou https://.');
-    if (kind === 'openai' && url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      throw new Error('Use https:// (http:// só é aceito para localhost).');
-    }
-
+    const provider = input.providerId ? this.provider(input.providerId) : undefined;
+    if (!provider) throw new Error('Escolha o provedor do agente.');
     const existing = input.id ? list.find((a) => a.id === input.id) : undefined;
     const used = new Set(list.map((a) => a.color));
     const color = existing?.color ?? [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c)) ?? list.length % 8;
-    const agent: AgentConfig =
-      kind === 'directline'
-        ? {
-            id: existing?.id ?? this.newId(),
-            name,
-            kind,
-            color,
-            endpoint,
-            userId: (input.userId ?? '').trim() || undefined,
-            discardGreeting: input.discardGreeting !== false,
-          }
-        : {
-            id: existing?.id ?? this.newId(),
-            name,
-            kind,
-            color,
-            endpoint,
-            model: (input.model ?? '').trim() || undefined,
-            auth: input.auth === 'api-key' || input.auth === 'none' ? input.auth : 'bearer',
-            systemPrompt: (input.systemPrompt ?? '').trim() || undefined,
-            stream: input.stream !== false,
-          };
-    const next = existing ? list.map((a) => (a.id === agent.id ? agent : a)) : [...list, agent];
-    await this.state.update(AGENTS_KEY, next);
+    const model = (input.model ?? '').trim();
+    const systemPrompt = (input.systemPrompt ?? '').trim();
+    const agent: AgentConfig = {
+      id: existing?.id ?? this.newId(),
+      name,
+      color,
+      providerId: provider.id,
+      // Direct Line não tem modelo nem prompt de sistema.
+      ...(provider.kind !== 'directline' && model ? { model } : {}),
+      ...(provider.kind !== 'directline' && systemPrompt ? { systemPrompt } : {}),
+    };
+    await this.state.update(AGENTS_KEY, existing ? list.map((a) => (a.id === agent.id ? agent : a)) : [...list, agent]);
     if (!existing) {
       const sel = this.selection();
       if (!sel.ids.length) await this.setSelection({ ids: [agent.id], mode: sel.mode });
@@ -172,7 +233,6 @@ export class AgentStore {
       stages: f.stages.map((st) => ({ ...st, agentIds: st.agentIds.filter((x) => x !== id) })).filter((st) => st.agentIds.length),
     }));
     await this.state.update(FLOWS_KEY, flows);
-    await this.secrets.delete(secretKeyFor(id));
     const sel = this.selection();
     if (sel.ids.includes(id)) await this.setSelection({ ...sel, ids: sel.ids.filter((x) => x !== id) });
   }
@@ -237,35 +297,72 @@ export class AgentStore {
   }
 
   /** Troca toda a configuração de uma vez (carga de profile). Os dados já vêm validados. */
-  async replaceAll(data: { agents: AgentConfig[]; flows: Flow[]; selection: Selection }): Promise<void> {
+  async replaceAll(data: { providers: ProviderConfig[]; agents: AgentConfig[]; flows: Flow[]; selection: Selection }): Promise<void> {
+    await this.state.update(PROVIDERS_KEY, data.providers);
     await this.state.update(AGENTS_KEY, data.agents);
     await this.state.update(FLOWS_KEY, data.flows);
     await this.setSelection(data.selection);
+    await this.adoptLegacySecrets();
   }
 
-  async deleteSecret(id: string): Promise<void> {
-    await this.secrets.delete(secretKeyFor(id));
+  // ------------------------------------------------------------ chaves (por provedor)
+
+  async deleteSecret(providerId: string): Promise<void> {
+    await this.secrets.delete(secretKeyFor(providerId));
+  }
+  getSecret(providerId: string): Thenable<string | undefined> {
+    return this.secrets.get(secretKeyFor(providerId));
+  }
+  setSecret(providerId: string, value: string): Thenable<void> {
+    return this.secrets.store(secretKeyFor(providerId), value);
+  }
+  async hasSecret(providerId: string): Promise<boolean> {
+    return !!(await this.secrets.get(secretKeyFor(providerId)));
   }
 
-  getSecret(id: string): Thenable<string | undefined> {
-    return this.secrets.get(secretKeyFor(id));
-  }
-  setSecret(id: string, value: string): Thenable<void> {
-    return this.secrets.store(secretKeyFor(id), value);
-  }
-  async hasSecret(id: string): Promise<boolean> {
-    return !!(await this.secrets.get(secretKeyFor(id)));
+  // ------------------------------------------------------------ migrações
+
+  /**
+   * 2.1 → 3.0: agentes com URL própria viram provedor (p-<id>) + agente.
+   * Só roda se ainda não houver o formato novo. Devolve quantos agentes migrou.
+   */
+  async migrateAgentsV1(): Promise<number> {
+    const legacy = this.state.get<LegacyAgentConfig[] | undefined>(LEGACY_AGENTS_KEY, undefined);
+    if (!legacy) return 0;
+    const already = this.state.get<AgentConfig[] | undefined>(AGENTS_KEY, undefined);
+    if (!already) {
+      const { providers, agents } = convertLegacyAgents(legacy);
+      await this.state.update(PROVIDERS_KEY, [...this.providers(), ...providers]);
+      await this.state.update(AGENTS_KEY, agents);
+    }
+    await this.state.update(LEGACY_AGENTS_KEY, undefined);
+    await this.adoptLegacySecrets();
+    return already ? 0 : legacy.length;
   }
 
-  /** v1 -> v2: o segredo único vira o agente "Orquestrador". */
+  /** Chaves antigas (por agente) passam para o provedor migrado correspondente. */
+  async adoptLegacySecrets(): Promise<void> {
+    for (const p of this.providers()) {
+      if (!p.id.startsWith(MIGRATED_PREFIX)) continue;
+      const oldKey = LEGACY_AGENT_SECRET_PREFIX + p.id.slice(MIGRATED_PREFIX.length);
+      const old = await this.secrets.get(oldKey);
+      if (!old) continue;
+      if (!(await this.hasSecret(p.id))) await this.setSecret(p.id, old);
+      await this.secrets.delete(oldKey);
+    }
+  }
+
+  /** 1.0 → 2.0: o segredo único vira o agente "Orquestrador" (Copilot Studio). */
   async migrateLegacy(defaultEndpoint: string, defaultUserId?: string): Promise<boolean> {
     const legacy = await this.secrets.get(LEGACY_SECRET_KEY);
     if (!legacy) return false;
-    let agent = this.list().find((a) => a.name === 'Orquestrador' && a.kind === 'directline');
+    let agent = this.list().find((a) => a.name === 'Orquestrador' && this.provider(a.providerId)?.kind === 'directline');
     if (!agent) {
-      agent = await this.save({ name: 'Orquestrador', kind: 'directline', endpoint: defaultEndpoint, userId: defaultUserId });
+      let p = this.providers().find((x) => x.kind === 'directline' && x.name === 'Orquestrador');
+      if (!p) p = await this.saveProvider({ name: 'Orquestrador', kind: 'directline', baseUrl: defaultEndpoint, userId: defaultUserId });
+      agent = await this.save({ name: 'Orquestrador', providerId: p.id });
     }
-    if (!(await this.hasSecret(agent.id))) await this.setSecret(agent.id, legacy);
+    if (!(await this.hasSecret(agent.providerId))) await this.setSecret(agent.providerId, legacy);
     await this.secrets.delete(LEGACY_SECRET_KEY);
     return true;
   }

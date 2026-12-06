@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { ChatViewProvider } from './chatViewProvider';
-import { isAgentSecretKey } from './agents';
+import { isSecretKey } from './agents';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // Só eventos (status HTTP, tempos, erros) — nunca conteúdo, token ou segredo.
@@ -38,14 +38,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('orquestrador.showLog', () => log.show()),
 
     context.secrets.onDidChange((e) => {
-      if (isAgentSecretKey(e.key)) void provider.onSecretChanged(e.key);
+      if (isSecretKey(e.key)) void provider.onSecretChanged(e.key);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('orquestrador')) provider.onConfigChanged();
     }),
   );
 
-  // v1 -> v2: o segredo único vira o agente "Orquestrador".
+  // 2.x -> 3.0: agentes com URL própria viram provedor + agente (chaves passam para o provedor).
+  try {
+    const n = await provider.store.migrateAgentsV1();
+    if (n) log.info(`${n} agente(s) migrado(s) para o formato com provedores`);
+  } catch (e) {
+    log.warn(`migração de agentes não concluída: ${e instanceof Error ? e.message : e}`);
+  }
+
+  // 1.0 -> 2.0: o segredo único vira o agente "Orquestrador".
   try {
     const cfg = vscode.workspace.getConfiguration('orquestrador');
     if (await provider.store.migrateLegacy(cfg.get<string>('endpoint', 'https://directline.botframework.com/v3/directline'), cfg.get<string>('userId'))) {
