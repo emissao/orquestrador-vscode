@@ -282,3 +282,62 @@ test('Direct Line atrás do contrato: só a última mensagem vai, a conversa fic
 function deps(fetchImpl) {
   return { getSecret: async () => KEY, fetchImpl, timeoutSeconds: 10, idleSeconds: 1, defaultUserId: 'u' };
 }
+
+// ------------------------------------------------------------------ alternativas (fallback)
+const { FallbackClient, isRetriable } = require('../out/providers/fallback.js');
+const { DirectLineError } = require('../out/directline.js');
+
+function fakeClient(label, behavior) {
+  const c = {
+    calls: 0,
+    reset() {},
+    dispose() {},
+    testConnection: async () => `ok ${label}`,
+    async send() {
+      c.calls++;
+      const b = typeof behavior === 'function' ? behavior() : behavior;
+      if (b instanceof Error) throw b;
+      return { text: b, messages: [{ text: b }], elapsedMs: 1, reconnected: false, endedBy: 'complete' };
+    },
+  };
+  return c;
+}
+
+test('alternativas: 429/5xx/timeout/rede trocam de provedor; erro de configuração não', async () => {
+  const logs = [];
+  const a = fakeClient('A', () => new DirectLineError('x', 'http', 429));
+  const b = fakeClient('B', () => new DirectLineError('x', 'timeout'));
+  const c = fakeClient('C', 'resposta do C');
+  const made = [];
+  const chain = [a, b, c].map((cl, i) => ({ label: `P${i}`, make: () => (made.push(i), cl) }));
+  const fc = new FallbackClient(chain, (e) => logs.push(e));
+  const r = await fc.send('oi', [], {});
+  assert.equal(r.text, 'resposta do C');
+  assert.deepEqual(r.servedBy, { label: 'P2', index: 2, reasons: ['P0: limite de uso (HTTP 429)', 'P1: tempo esgotado'] });
+  assert.match(logs.join('\n'), /principal \(P0\) falhou: limite de uso \(HTTP 429\) → tentando P1/);
+  // Alternativas só são montadas quando usadas.
+  const lazy = new FallbackClient([{ label: 'X', make: () => (made.push('x'), fakeClient('X', 'ok')) }, { label: 'Y', make: () => (made.push('y'), fakeClient('Y', 'ok')) }]);
+  await lazy.send('oi', [], {});
+  assert.ok(made.includes('x') && !made.includes('y'));
+
+  // Chave recusada, modelo inexistente (404) e cancelamento não trocam de alternativa.
+  for (const [err, why] of [
+    [new DirectLineError('x', 'auth', 401), 'auth'],
+    [new DirectLineError('x', 'http', 404), '404'],
+    [new DirectLineError('x', 'nosecret'), 'sem chave'],
+    [new DirectLineError('x', 'unsupported'), 'anexo'],
+    [new DirectLineError('x', 'aborted'), 'cancelado'],
+  ]) {
+    const second = fakeClient('S', 'não deveria');
+    const fc2 = new FallbackClient([{ label: 'A', make: () => fakeClient('A', () => err) }, { label: 'B', make: () => second }]);
+    await assert.rejects(fc2.send('oi', [], {}), (e) => e === err, why);
+    assert.equal(second.calls, 0, why);
+  }
+  assert.equal(isRetriable(new DirectLineError('x', 'http', 503)), true);
+  assert.equal(isRetriable(new DirectLineError('x', 'network')), true);
+  assert.equal(isRetriable(new Error('x')), false);
+  // Todas falham: o último erro sobe.
+  const last = new DirectLineError('último', 'http', 500);
+  const all = new FallbackClient([{ label: 'A', make: () => fakeClient('A', () => new DirectLineError('x', 'http', 502)) }, { label: 'B', make: () => fakeClient('B', () => last) }]);
+  await assert.rejects(all.send('oi', [], {}), (e) => e === last);
+});

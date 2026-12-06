@@ -377,3 +377,8 @@ button.pill.link:hover { text-decoration: underline; }
 .model-chip:hover { border-color: var(--accent); color: var(--accent); }
 .model-chip.combo { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); }
 .model-chip .tag { font-family: inherit; font-size: 0.85em; padding: 0 5px; border-radius: 6px; color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.fallbacks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.fallback-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.fallback-row .fb-n { font-size: 0.8em; color: var(--muted); text-align: center; }
+.fallback-row select, .fallback-row input { min-width: 0; }
+.fallbacks .btn { align-self: flex-start; }

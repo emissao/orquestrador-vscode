@@ -17,15 +17,19 @@ export interface SessionOptions {
   /** Máximo de mensagens (user+assistant) mantidas no histórico. */
   maxHistory?: number;
   logger?: (event: string) => void;
+  /** Histórico compartilhado (ex.: entre o principal e as alternativas do mesmo agente). */
+  history?: ChatMessage[];
 }
 
 export class ChatSession implements AgentClient {
-  private history: ChatMessage[] = [];
+  private readonly history: ChatMessage[];
 
   constructor(
     readonly provider: AIProvider,
     protected readonly s: SessionOptions,
-  ) {}
+  ) {
+    this.history = s.history ?? [];
+  }
 
   /** Direct Line guarda a conversa no servidor; os outros precisam do histórico a cada chamada. */
   private get stateless(): boolean {
@@ -33,12 +37,12 @@ export class ChatSession implements AgentClient {
   }
 
   reset(): void {
-    this.history = [];
+    this.history.length = 0;
     this.provider.reset();
   }
 
   dispose(): void {
-    this.history = [];
+    this.history.length = 0;
     this.provider.dispose();
   }
 

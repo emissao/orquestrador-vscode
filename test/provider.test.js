@@ -749,6 +749,50 @@ test('contexto do projeto: prévia, confirmação e envio ao agente sem segredos
   assert.match(vscode.__calls.info.at(-1), /abra uma pasta/);
 });
 
+test('alternativas: principal com 429 → responde a alternativa, com aviso e "via"; parâmetros vão na requisição', async () => {
+  const { p, v } = await setup([]);
+  const prov = await p.store.saveProvider({ name: 'Mock', kind: 'openai-compatible', baseUrl: oaServer.url });
+  await p.store.setSecret(prov.id, oa.KEY);
+  const a = await p.store.save({ name: 'Resiliente', providerId: prov.id, model: 'falha-429', temperature: 0.2, maxTokens: 300, fallbacks: [{ providerId: prov.id, model: 'falha-503' }, { providerId: prov.id, model: 'gpt-mini' }] });
+  await p.store.setSelection({ ids: [a.id], mode: 'parallel' });
+  const n = oaServer.state.bodies.length;
+  ask(v, 'pergunta resiliente');
+  await idle(v);
+  const sent = oaServer.state.bodies.slice(n);
+  assert.deepEqual(sent.map((b) => b.model), ['falha-429', 'falha-503', 'gpt-mini']);
+  assert.ok(sent.every((b) => b.temperature === 0.2 && b.max_tokens === 300));
+  const notice = v.posted.filter((m) => m.type === 'append' && m.message.role === 'notice').at(-1).message;
+  assert.match(notice.text, /Respondido pela alternativa Mock · gpt-mini: Mock · falha-429: limite de uso \(HTTP 429\); Mock · falha-503: HTTP 503/);
+  const bot = bots(v).at(-1);
+  assert.equal(bot.via, 'Mock · gpt-mini');
+  assert.equal(bot.agentName, 'Resiliente');
+
+  // Erro que não justifica alternativa (modelo inexistente): para no principal.
+  await configCaller(p)('saveAgent', { agent: { ...a, model: 'nao-existe' } });
+  const m = oaServer.state.bodies.length;
+  ask(v, 'de novo');
+  await idle(v);
+  assert.deepEqual(oaServer.state.bodies.slice(m).map((b) => b.model), ['nao-existe']);
+  assert.equal(v.posted.filter((x) => x.type === 'append').at(-1).message.errorTitle, 'Erro na API');
+});
+
+test('botão "Iniciar no terminal": roda o comando configurado; pelo navegador, pede confirmação', async () => {
+  const { p } = await setup([]);
+  const call = configCaller(p);
+  vscode.__config.serverStartCommand = 'omniroute serve --no-open --no-tray --port 20128';
+  const before = vscode.__calls.terminal.length;
+  assert.deepEqual(await call('startServer'), { started: true });
+  assert.deepEqual(vscode.__calls.terminal.at(-1), { name: 'Orquestrador · servidor', text: 'omniroute serve --no-open --no-tray --port 20128', exec: true });
+  // Navegador: sem confirmar, não roda.
+  assert.deepEqual(await p.rpc('startServer', {}, 'browser'), { started: false });
+  assert.equal(vscode.__calls.terminal.length, before + 1);
+  vscode.__warnAnswers.push('Rodar');
+  assert.deepEqual(await p.rpc('startServer', {}, 'browser'), { started: true });
+  vscode.__config.serverStartCommand = '  ';
+  assert.deepEqual(await call('startServer'), { started: false });
+  delete vscode.__config.serverStartCommand;
+});
+
 test('log do host sem segredo, chave nem conteúdo', () => {
   const all = vscode.log.lines.join('\n');
   assert.ok(vscode.log.lines.length > 10);

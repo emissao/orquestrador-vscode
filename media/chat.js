@@ -147,6 +147,23 @@
     return e;
   };
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  /** "OmniRoute · combo · 1.234 tokens": quem respondeu e o uso, quando a API informa. */
+  const fmtInt = (n) => Number(n).toLocaleString('pt-BR');
+  function answerMeta(m) {
+    const u = m.usage || {};
+    const total = u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0);
+    if (!m.via && !total) return null;
+    const parts = [];
+    if (m.via) parts.push(m.via);
+    if (total) parts.push(`${fmtInt(total)} tokens`);
+    const el = h('div', 'answer-meta', parts.join(' · '));
+    const tip = [];
+    if (m.via) tip.push(`Respondido por: ${m.via}`);
+    if (u.inputTokens !== undefined) tip.push(`Entrada: ${fmtInt(u.inputTokens)} tokens`);
+    if (u.outputTokens !== undefined) tip.push(`Saída: ${fmtInt(u.outputTokens)} tokens`);
+    el.title = tip.join('\n');
+    return el;
+  }
   const fmtElapsed = (ms) => {
     const s = Math.max(0, ms / 1000);
     if (s < 60) return `${Math.max(1, Math.round(s))} s`;
@@ -440,6 +457,8 @@
       md.innerHTML = m.html || ''; // gerado no host por markdown-it (html:false)
       body.appendChild(md);
       if ((m.files || []).length) body.appendChild(renderFiles(m));
+      const meta = answerMeta(m);
+      if (meta) body.appendChild(meta);
       const badges = slot.querySelector('.badges');
       badges.textContent = '';
       for (const s of m.specialists || []) {

@@ -5,6 +5,8 @@ import { BotFile, DirectLineAttachment, DirectLineError, sanitizeFileName } from
 import { AgentClient, AgentConfig, AgentStore, Flow, PROFILE_STATE_KEYS, ProviderConfig, needsSecret, secretKeyFor } from './agents';
 import { createProvider, KIND_LABEL } from './providers/config';
 import { ChatSession } from './providers/session';
+import { ChainLink, FallbackClient, ServedBy } from './providers/fallback';
+import type { ChatMessage, Usage } from './providers/types';
 import { acceptsAttachment, AIProvider } from './providers/types';
 import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
 import { ProfileManager } from './profileManager';
@@ -61,6 +63,9 @@ interface StoredMessage {
   retry?: boolean;
   /** bot: arquivos enviados pelo agente (o conteúdo fica em disco, ver filesDir). */
   files?: StoredFile[];
+  /** bot: quem respondeu (provedor · modelo) e uso de tokens, quando a API informa. */
+  via?: string;
+  usage?: Usage;
 }
 
 interface StoredFile {
@@ -130,6 +135,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private inputs = new Map<string, RunInput>();
   private readonly tracker: EditorTracker;
   private configPanel?: vscode.WebviewPanel;
+  private serverTerminal?: vscode.Terminal;
   private readonly server: ConfigServer;
   readonly profile: ProfileManager;
 
@@ -318,6 +324,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       type: 'addContext',
       context: { id: newId(), label, fileName: 'contexto-projeto', language: 'markdown', text: snap.text, lines: snap.text.split('\n').length, kind: 'project' },
     });
+  }
+
+  /**
+   * Roda o comando do servidor de IA (orquestrador.serverStartCommand) num terminal do VS Code.
+   * Pedido pelo navegador: confirma no VS Code antes (a página local não executa nada sozinha).
+   */
+  async startServer(origin: 'webview' | 'browser' | 'command'): Promise<boolean> {
+    const cfg = vscode.workspace.getConfiguration('orquestrador');
+    const command = (cfg.get<string>('serverStartCommand', '') || '').trim();
+    if (!command) {
+      void vscode.window.showWarningMessage('Orquestrador: defina o comando do servidor em Configurações → Preferências → Servidor de IA.');
+      return false;
+    }
+    if (origin === 'browser') {
+      const ok = await vscode.window.showWarningMessage('Rodar o comando do servidor num terminal do VS Code?', { modal: true, detail: command }, 'Rodar');
+      if (ok !== 'Rodar') return false;
+    }
+    const cwd = (cfg.get<string>('serverCwd', '') || '').trim() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
+    const alive = this.serverTerminal && vscode.window.terminals?.includes(this.serverTerminal);
+    if (!alive) this.serverTerminal = vscode.window.createTerminal({ name: 'Orquestrador · servidor', cwd });
+    this.serverTerminal!.show(true);
+    this.serverTerminal!.sendText(command, true);
+    this.log.info('comando do servidor enviado ao terminal');
+    return true;
   }
 
   /** Pergunta qual provedor e pede o segredo/chave (InputBox de senha). */
@@ -562,6 +592,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
       clearTimeout(pendingPartial);
       if (gen !== this.generation) return undefined;
+      const servedBy = (r as { servedBy?: ServedBy }).servedBy;
+      if (servedBy && servedBy.index > 0) {
+        await this.add({
+          id: newId(),
+          role: 'notice',
+          groupId,
+          agentId: agent.id,
+          stage,
+          text: `Respondido pela alternativa ${servedBy.label}: ${servedBy.reasons.join('; ')}.`,
+          time: Date.now(),
+        });
+      }
       if (r.endedBy === 'timeout') {
         await this.add({ id: newId(), role: 'notice', groupId, agentId: agent.id, stage, text: 'Tempo limite atingido: resposta parcial.', time: Date.now() });
       }
@@ -581,6 +623,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         elapsedMs: Date.now() - started,
         partial: r.endedBy === 'timeout',
         ...(files ? { files: files.stored } : {}),
+        ...(servedBy && this.store.providerOf(agent)?.kind !== 'directline' ? { via: servedBy.label } : {}),
+        ...(r.usage ? { usage: r.usage } : {}),
       });
       return { text: r.text, files: files?.forward ?? [] };
     } catch (e) {
@@ -914,6 +958,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       case 'openInBrowser':
         return { url: await this.openConfigInBrowser() };
+      case 'startServer':
+        return { started: await this.startServer(origin) };
       case 'stopServer':
         this.stopConfigServer();
         return true;
@@ -1318,18 +1364,38 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return Math.max(10, vscode.workspace.getConfiguration('orquestrador').get<number>('timeoutSeconds', 180));
   }
 
-  /** Sessão de chat do agente sobre o adapter do seu provedor. */
+  /**
+   * Sessão do agente: o provedor principal e, se houver, as alternativas (fallback),
+   * todas com o mesmo histórico, prompt de sistema e parâmetros.
+   */
   private makeClient(a: AgentConfig): AgentClient {
     const p = this.store.providerOf(a);
     if (!p) throw new DirectLineError(`O agente "${a.name}" está sem provedor. Escolha um em Agentes.`, 'http');
     const logger = (ev: string) => this.log.info(`[${a.name}] ${ev}`);
-    return new ChatSession(this.makeProvider(p, undefined, a.name), {
-      model: a.model || p.defaultModel,
-      systemPrompt: a.systemPrompt,
-      stream: p.stream !== false,
-      timeoutSeconds: this.timeoutSeconds(),
-      logger,
-    });
+    const history: ChatMessage[] = [];
+    const link = (prov: ProviderConfig, model: string | undefined): ChainLink => {
+      const m = prov.kind === 'directline' ? undefined : model || prov.defaultModel;
+      return {
+        label: m ? `${prov.name} · ${m}` : prov.name,
+        make: () =>
+          new ChatSession(this.makeProvider(prov, undefined, a.name), {
+            model: m,
+            systemPrompt: a.systemPrompt,
+            temperature: a.temperature,
+            maxTokens: a.maxTokens,
+            stream: prov.stream !== false,
+            timeoutSeconds: this.timeoutSeconds(),
+            logger,
+            history,
+          }),
+      };
+    };
+    const chain = [link(p, a.model)];
+    for (const f of a.fallbacks ?? []) {
+      const fp = this.store.provider(f.providerId);
+      if (fp) chain.push(link(fp, f.model));
+    }
+    return new FallbackClient(chain, logger);
   }
 
   private getClient(a: AgentConfig): AgentClient {

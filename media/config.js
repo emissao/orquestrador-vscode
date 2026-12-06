@@ -92,6 +92,8 @@
     folder: svgWrap('<path d="M1.5 4.5a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>'),
     home: svgWrap('<path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/>'),
     refresh: svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/>'),
+    play: svgWrap('<path d="M4.5 3v10l8.5-5z"/>'),
+    up: svgWrap('<path d="M8 13V3M4 7l4-4 4 4"/>'),
     list: svgWrap('<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>'),
   };
   const icon = (name) => {
@@ -325,6 +327,13 @@
         ),
       ),
       h('div', { class: 'card-detail', title: detail }, detail),
+      a.fallbacks && a.fallbacks.length
+        ? h(
+            'div',
+            { class: 'card-sub muted small', title: a.fallbacks.map((f, i) => `${i + 1}. ${(providerById(f.providerId) || {}).name || '?'}${f.model ? ` · ${f.model}` : ''}`).join('\n') },
+            `+${a.fallbacks.length} alternativa(s): ${a.fallbacks.map((f) => (providerById(f.providerId) || {}).name || '?').join(' → ')}`,
+          )
+        : null,
       h('div', { class: 'card-status' }, status),
       testLine(t),
       h(
@@ -366,7 +375,18 @@
     drawer = {
       kind: 'agent',
       error: '',
-      draft: a ? { id: a.id, name: a.name, providerId: a.providerId, model: a.model || '', systemPrompt: a.systemPrompt || '' } : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '' },
+      draft: a
+        ? {
+            id: a.id,
+            name: a.name,
+            providerId: a.providerId,
+            model: a.model || '',
+            systemPrompt: a.systemPrompt || '',
+            temperature: a.temperature ?? '',
+            maxTokens: a.maxTokens ?? '',
+            fallbacks: (a.fallbacks || []).map((f) => ({ providerId: f.providerId, model: f.model || '' })),
+          }
+        : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '', temperature: '', maxTokens: '', fallbacks: [] },
     };
     render();
     setTimeout(() => {
@@ -449,10 +469,17 @@
           'Vazio usa o modelo padrão do provedor. No OmniRoute, escolha o combo.',
         ),
         field('Instruções do sistema (opcional)', h('textarea', { rows: '5', placeholder: 'Ex.: Você é um especialista em Terraform no Azure. Responda em português.', oninput: set('systemPrompt') }, d.systemPrompt || '')),
+        h(
+          'div',
+          { class: 'row2' },
+          field('Temperatura (opcional)', h('input', { type: 'number', min: '0', max: '2', step: '0.1', value: d.temperature, placeholder: 'padrão da API', oninput: set('temperature') }), '0 = mais previsível · 1 = mais criativo.'),
+          field('Máximo de tokens (opcional)', h('input', { type: 'number', min: '1', step: '1', value: d.maxTokens, placeholder: p.kind === 'anthropic' ? '4096' : 'padrão da API', oninput: set('maxTokens') }), 'Limite do tamanho da resposta.'),
+        ),
       );
     } else if (p) {
       body.append(h('p', { class: 'muted small' }, 'Agentes do Copilot Studio usam o modelo e as instruções configurados no próprio Copilot Studio.'));
     }
+    if (p) body.append(fallbackEditor(d));
     if (drawer.error) body.appendChild(h('div', { class: 'form-error' }, icon('warn'), drawer.error));
 
     const save = async () => {
@@ -474,6 +501,58 @@
     };
 
     return drawerShell(isNew ? 'Novo agente' : `Editar ${d.name}`, body, h('span', { class: 'muted small' }, icon('lock'), 'A chave fica no provedor, no cofre do sistema.'), isNew ? 'Adicionar agente' : 'Salvar', save);
+  }
+
+  /** Alternativas (fallback): provedor + modelo, em ordem. */
+  function fallbackEditor(d) {
+    const MAX = 3;
+    d.fallbacks = d.fallbacks || [];
+    const box = h(
+      'div',
+      { class: 'fallbacks' },
+      h('span', { class: 'label' }, 'Alternativas (opcional)'),
+      h('span', { class: 'hint' }, 'Usadas em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa.'),
+    );
+    d.fallbacks.forEach((f, i) => {
+      const fp = providerById(f.providerId);
+      const row = h(
+        'div',
+        { class: 'fallback-row' },
+        h('span', { class: 'fb-n' }, String(i + 1)),
+        h(
+          'select',
+          {
+            'aria-label': `Provedor da alternativa ${i + 1}`,
+            onchange: (e) => {
+              f.providerId = e.target.value;
+              render();
+            },
+          },
+          h('option', { value: '', selected: !f.providerId }, 'Escolha o provedor…'),
+          ...(state.providers || []).map((x) => h('option', { value: x.id, selected: x.id === f.providerId }, `${x.name} · ${kindLabel(x.kind)}`)),
+        ),
+        fp && fp.kind !== 'directline'
+          ? h('input', {
+              value: f.model || '',
+              placeholder: fp.defaultModel ? `${fp.defaultModel} (padrão)` : 'modelo (vazio = padrão)',
+              spellcheck: 'false',
+              list: `models-${fp.id}`,
+              'aria-label': `Modelo da alternativa ${i + 1}`,
+              oninput: (e) => (f.model = e.target.value),
+            })
+          : h('span', { class: 'muted small fb-dl' }, fp ? 'Copilot Studio' : ''),
+        fp && fp.kind !== 'directline' ? h('datalist', { id: `models-${fp.id}` }, ...(((models[fp.id] || {}).list) || []).map((x) => h('option', { value: x.id }))) : null,
+        h('button', { type: 'button', class: 'icon-btn xs', title: 'Subir na ordem', 'aria-label': 'Subir na ordem', disabled: i === 0, onclick: () => (d.fallbacks.splice(i - 1, 0, d.fallbacks.splice(i, 1)[0]), render()) }, icon('up')),
+        h('button', { type: 'button', class: 'icon-btn xs danger', title: 'Remover alternativa', 'aria-label': 'Remover alternativa', onclick: () => (d.fallbacks.splice(i, 1), render()) }, icon('trash')),
+      );
+      box.appendChild(row);
+    });
+    if (d.fallbacks.length < MAX) {
+      box.appendChild(
+        h('button', { type: 'button', class: 'btn sm ghost', onclick: () => (d.fallbacks.push({ providerId: '', model: '' }), render()) }, icon('plus'), 'Adicionar alternativa'),
+      );
+    }
+    return box;
   }
 
   function drawerShell(title, body, footNote, okLabel, onOk) {
@@ -1243,6 +1322,7 @@
     const wrap = h('section', { class: 'section narrow' });
     wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces e ficam salvas no profile.'))));
     wrap.appendChild(renderProfile());
+    wrap.appendChild(renderServerBox(s, dirty));
     const num = (k, label, hint, min) =>
       h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('input', { type: 'number', min: String(min), step: 'any', value: s[k], oninput: (e) => ((s[k] = Number(e.target.value)), dirty()) }), hint ? h('span', { class: 'hint' }, hint) : null);
     const bool = (k, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s[k], onchange: (e) => ((s[k] = e.target.checked), dirty()) }), label);
@@ -1305,6 +1385,45 @@
       );
     }
     return wrap;
+  }
+
+  /** Servidor de IA (ex.: OmniRoute): comando + pasta, e o botão que roda no terminal do VS Code. */
+  function renderServerBox(s, dirty) {
+    const start = async () => {
+      try {
+        // Salva o comando editado antes de rodar.
+        if (settingsDirty) {
+          state = await api('saveSettings', { settings: s });
+          settingsDraft = null;
+          settingsDirty = false;
+        }
+        const r = await api('startServer');
+        if (r.started) toast('Comando enviado ao terminal "Orquestrador · servidor" no VS Code.');
+        render();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    return h(
+      'div',
+      { class: 'profile-box server-start' },
+      h('h2', { class: 'group-title first' }, 'Servidor de IA'),
+      h('p', { class: 'muted small' }, 'O comando que sobe o seu servidor local (ex.: OmniRoute). O botão abre um terminal no VS Code e roda o comando.'),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', { class: 'label' }, 'Comando'),
+        h('input', { value: s.serverStartCommand || '', placeholder: 'omniroute serve --no-open --no-tray --port 20128', spellcheck: 'false', oninput: (e) => ((s.serverStartCommand = e.target.value), dirty()) }),
+        h('span', { class: 'hint' }, 'Ex.: o script de start (pwsh -File …\\omniroute-up.ps1). Não coloque chaves aqui: use variáveis de ambiente.'),
+      ),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', { class: 'label' }, 'Pasta (opcional)'),
+        h('input', { value: s.serverCwd || '', placeholder: 'vazio = pasta do workspace', spellcheck: 'false', oninput: (e) => ((s.serverCwd = e.target.value), dirty()) }),
+      ),
+      h('div', { class: 'profile-actions' }, h('button', { class: 'btn primary', onclick: start }, icon('play'), 'Iniciar no terminal')),
+    );
   }
 
   /** Bloco "Profile": caminho, status, carregar outra pasta, chaves no arquivo. */

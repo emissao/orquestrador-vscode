@@ -14,6 +14,11 @@
   - Nunca lê arquivos de segredo (`.env`, chaves e certificados, `*.tfstate`, `terraform.tfvars`, `local.settings.json`, `.npmrc`…): eles aparecem só pelo nome. Valores com cara de credencial nos outros arquivos viram `[oculto]`.
   - Binários e arquivos gerados (lockfiles, `.min.js`, `.map`) ficam só na árvore. O tamanho é limitado por `orquestrador.projectContextMaxKB` (padrão 400 KB).
 
+- **Parâmetros por agente**: temperatura e máximo de tokens, além das instruções do sistema.
+- **Alternativas (fallback)**: até 3 provedor + modelo por agente, usados em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa. O chat avisa quando quem respondeu foi uma alternativa, e o log registra cada troca.
+- Abaixo de cada resposta de API aparece quem respondeu (provedor · modelo) e os tokens usados, quando a API informa.
+- **Servidor de IA**: em Preferências, o comando que sobe o seu servidor local (padrão: `omniroute serve --no-open --no-tray --port 20128`) e o botão **Iniciar no terminal**, que roda o comando num terminal do VS Code. Também pelo comando *Orquestrador: Iniciar servidor de IA no terminal*. Pela página no navegador, o VS Code pede confirmação antes.
+
 ### Mudanças
 - As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.
 - `profile.json` passa para a versão 2 do formato (com `providers`). Profiles da 2.1 são migrados ao carregar e regravados no formato novo.

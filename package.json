@@ -114,6 +114,12 @@
         "icon": "$(file-symlink-file)"
       },
       {
+        "command": "orquestrador.startServer",
+        "title": "Iniciar servidor de IA no terminal",
+        "category": "Orquestrador",
+        "icon": "$(play)"
+      },
+      {
         "command": "orquestrador.projectContext",
         "title": "Enviar contexto do projeto ao chat",
         "category": "Orquestrador",
@@ -224,6 +230,16 @@
           "minimum": 1024,
           "maximum": 65000,
           "description": "Porta do app de configuração no navegador (só 127.0.0.1). Se estiver ocupada, usa uma das 10 seguintes."
+        },
+        "orquestrador.serverStartCommand": {
+          "type": "string",
+          "default": "omniroute serve --no-open --no-tray --port 20128",
+          "description": "Comando do botão \"Iniciar servidor\": roda num terminal do VS Code (ex.: o OmniRoute ou o script omniroute-up)."
+        },
+        "orquestrador.serverCwd": {
+          "type": "string",
+          "default": "",
+          "description": "Pasta onde o comando do servidor roda (vazio = pasta do workspace ou a pasta do usuário)."
         },
         "orquestrador.projectContextMaxKB": {
           "type": "number",

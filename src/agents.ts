@@ -19,6 +19,62 @@ export interface AgentConfig {
   /** Vazio = modelo padrão do provedor. */
   model?: string;
   systemPrompt?: string;
+  /** 0–2; vazio = padrão da API. */
+  temperature?: number;
+  /** Máximo de tokens da resposta; vazio = padrão da API (Anthropic: 4096). */
+  maxTokens?: number;
+  /** Alternativas, em ordem, se o principal falhar por tempo, rede, 429 ou 5xx. */
+  fallbacks?: AgentFallback[];
+}
+
+export interface AgentFallback {
+  providerId: string;
+  /** Vazio = modelo padrão do provedor. */
+  model?: string;
+}
+
+export const MAX_FALLBACKS = 3;
+
+/**
+ * Temperatura, máximo de tokens e alternativas: valida e normaliza (tela e profile).
+ * Lança Error com mensagem para o usuário (sem valores sensíveis).
+ */
+export function normalizeAgentExtras(
+  input: { temperature?: unknown; maxTokens?: unknown; fallbacks?: unknown },
+  primary: { providerId: string; model?: string; kind: string },
+  providers: ProviderConfig[],
+): Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks'> {
+  const out: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks'> = {};
+  const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : typeof v === 'number' ? v : Number(String(v).replace(',', '.')));
+  if (primary.kind !== 'directline') {
+    const t = num(input.temperature);
+    if (t !== undefined) {
+      if (!Number.isFinite(t) || t < 0 || t > 2) throw new Error('A temperatura vai de 0 a 2 (vazio = padrão da API).');
+      out.temperature = Math.round(t * 100) / 100;
+    }
+    const m = num(input.maxTokens);
+    if (m !== undefined) {
+      if (!Number.isInteger(m) || m < 1 || m > 1_000_000) throw new Error('O máximo de tokens precisa ser um número inteiro positivo (vazio = padrão da API).');
+      out.maxTokens = m;
+    }
+  }
+  if (input.fallbacks !== undefined && !Array.isArray(input.fallbacks)) throw new Error('As alternativas precisam ser uma lista.');
+  const seen = new Set([`${primary.providerId} | ${primary.model ?? ''}`]);
+  const fallbacks: AgentFallback[] = [];
+  ((input.fallbacks as unknown[]) ?? []).forEach((f, i) => {
+    const x = (f ?? {}) as { providerId?: unknown; model?: unknown };
+    if (!x.providerId) return; // linha vazia na tela
+    const p = providers.find((pp) => pp.id === x.providerId);
+    if (!p) throw new Error(`Alternativa ${i + 1}: o provedor não existe.`);
+    const model = p.kind !== 'directline' && typeof x.model === 'string' ? x.model.trim() : '';
+    const key = `${p.id} | ${model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    fallbacks.push({ providerId: p.id, ...(model ? { model } : {}) });
+  });
+  if (fallbacks.length > MAX_FALLBACKS) throw new Error(`Use no máximo ${MAX_FALLBACKS} alternativas.`);
+  if (fallbacks.length) out.fallbacks = fallbacks;
+  return out;
 }
 
 /** Formato dos agentes até a 2.1 (URL e autenticação dentro do agente). */
@@ -179,6 +235,10 @@ export class AgentStore {
     if (users.length) {
       throw new Error(`Este provedor é usado por: ${users.map((a) => a.name).join(', ')}. Troque o provedor desses agentes ou remova-os antes.`);
     }
+    const asFallback = this.list().filter((a) => a.fallbacks?.some((f) => f.providerId === id));
+    if (asFallback.length) {
+      throw new Error(`Este provedor é alternativa de: ${asFallback.map((a) => a.name).join(', ')}. Tire-o das alternativas desses agentes antes.`);
+    }
     await this.state.update(PROVIDERS_KEY, this.providers().filter((p) => p.id !== id));
     await this.secrets.delete(secretKeyFor(id));
   }
@@ -208,14 +268,17 @@ export class AgentStore {
     const color = existing?.color ?? [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c)) ?? list.length % 8;
     const model = (input.model ?? '').trim();
     const systemPrompt = (input.systemPrompt ?? '').trim();
+    const finalModel = provider.kind !== 'directline' && model ? model : undefined;
+    const extras = normalizeAgentExtras(input, { providerId: provider.id, model: finalModel, kind: provider.kind }, this.providers());
     const agent: AgentConfig = {
       id: existing?.id ?? this.newId(),
       name,
       color,
       providerId: provider.id,
-      // Direct Line não tem modelo nem prompt de sistema.
-      ...(provider.kind !== 'directline' && model ? { model } : {}),
+      // Direct Line não tem modelo, prompt de sistema nem parâmetros.
+      ...(finalModel ? { model: finalModel } : {}),
       ...(provider.kind !== 'directline' && systemPrompt ? { systemPrompt } : {}),
+      ...extras,
     };
     await this.state.update(AGENTS_KEY, existing ? list.map((a) => (a.id === agent.id ? agent : a)) : [...list, agent]);
     if (!existing) {

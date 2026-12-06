@@ -155,3 +155,36 @@ test('migração 1.0: segredo único vira provedor + agente "Orquestrador"', asy
   assert.equal(sec.has(LEGACY_SECRET_KEY), false);
   assert.equal(await s.migrateLegacy('x'), false);
 });
+
+test('parâmetros e alternativas do agente', async () => {
+  const { s } = store();
+  const p = await s.saveProvider(OPENAI);
+  const omni = await s.saveProvider({ name: 'Omni', kind: 'openai-compatible', baseUrl: 'http://localhost:20128/v1' });
+  const dl = await s.saveProvider({ name: 'Copilot', kind: 'directline', baseUrl: 'https://directline.botframework.com/v3/directline' });
+  await assert.rejects(s.save({ name: 'A', providerId: p.id, temperature: 3 }), /0 a 2/);
+  await assert.rejects(s.save({ name: 'A', providerId: p.id, maxTokens: 1.5 }), /inteiro/);
+  await assert.rejects(s.save({ name: 'A', providerId: p.id, fallbacks: [{ providerId: 'nao-existe' }] }), /Alternativa 1/);
+  const a = await s.save({
+    name: 'A',
+    providerId: p.id,
+    model: 'm1',
+    temperature: '0,3',
+    maxTokens: '800',
+    fallbacks: [{ providerId: p.id, model: 'm1' }, { providerId: omni.id, model: ' combo ' }, { providerId: '' }, { providerId: omni.id, model: 'combo' }, { providerId: dl.id, model: 'ignorado' }],
+  });
+  assert.equal(a.temperature, 0.3);
+  assert.equal(a.maxTokens, 800);
+  assert.deepEqual(a.fallbacks, [{ providerId: omni.id, model: 'combo' }, { providerId: dl.id }], 'igual ao principal, vazias e repetidas saem');
+  await assert.rejects(
+    s.save({ name: 'B', providerId: p.id, fallbacks: [1, 2, 3, 4].map((i) => ({ providerId: omni.id, model: `m${i}` })) }),
+    /no máximo 3/,
+  );
+  // Direct Line como principal: sem parâmetros, mas pode ter alternativas.
+  const b = await s.save({ name: 'B', providerId: dl.id, temperature: 1, maxTokens: 10, fallbacks: [{ providerId: p.id }] });
+  assert.equal(b.temperature, undefined);
+  assert.equal(b.maxTokens, undefined);
+  assert.deepEqual(b.fallbacks, [{ providerId: p.id }]);
+  // Provedor usado como alternativa não pode ser removido.
+  await s.remove(a.id);
+  await assert.rejects(s.removeProvider(p.id), /alternativa de: B/);
+});

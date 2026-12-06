@@ -36,6 +36,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('orquestrador.clearSecret', () => provider.pickAndClearSecret()),
     vscode.commands.registerCommand('orquestrador.attachEditor', () => provider.attachFromEditor()),
     vscode.commands.registerCommand('orquestrador.projectContext', () => provider.attachProjectContext()),
+    vscode.commands.registerCommand('orquestrador.startServer', () => provider.startServer('command')),
     vscode.commands.registerCommand('orquestrador.showLog', () => log.show()),
 
     context.secrets.onDidChange((e) => {
