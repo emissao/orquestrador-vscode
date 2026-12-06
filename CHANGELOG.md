@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0 — em desenvolvimento
+## 3.0.0 — 5 de dezembro de 2026
 
 ### Novidades
 - **Provedores de IA**: nova aba **Provedores** nas configurações. Um provedor é onde o modelo roda (URL, tipo e chave); vários agentes podem usar o mesmo provedor com modelos e instruções diferentes.
