@@ -390,3 +390,7 @@ button.pill.link:hover { text-decoration: underline; }
 .fallback-row .fb-n { font-size: 0.8em; color: var(--muted); text-align: center; }
 .fallback-row select, .fallback-row input { min-width: 0; }
 .fallbacks .btn { align-self: flex-start; }
+
+.pill.tools { color: var(--c5, #4fb3a9); background: color-mix(in srgb, var(--c5, #4fb3a9) 14%, transparent); }
+.mini-step { font-size: 0.72em; color: var(--muted); margin-right: 4px; font-family: var(--vscode-editor-font-family, monospace); }
+button.conn.link { background: none; border: 0; cursor: pointer; font: inherit; padding: 0; margin-right: 12px; }
