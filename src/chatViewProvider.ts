@@ -283,6 +283,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** Para o servidor de IA (só se foi o Orquestrador que o iniciou). */
+  /** Adapter do provedor do agente (usado pelo autocomplete). undefined se o agente estiver sem provedor. */
+  providerForAgent(a: AgentConfig) {
+    const p = this.store.providerOf(a);
+    return p ? this.agentClients.makeProvider(p, undefined, `${a.name} · autocomplete`) : undefined;
+  }
+
   stopAiServer(): { stopped: boolean; message: string } {
     return this.aiServer.stop();
   }

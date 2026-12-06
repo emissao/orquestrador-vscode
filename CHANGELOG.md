@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.0 — 2026-12-06
+
+### Novidades
+- **Autocompletar inline** (texto em cinza, Tab aceita), opcional e desligado por padrão: `orquestrador.autocomplete.enabled`. Usa um agente de API (OmniRoute, OpenAI-compatible, Anthropic, Ollama), escolhido em `orquestrador.autocomplete.agentId`. Se falhar, só não sugere: nunca atrapalha a digitação.
+- Debounce e pós-processamento copiados do **Continue** (Apache-2.0), com origem e licença em `src/vendor/continue/` e `THIRD_PARTY_NOTICES.md`.
+
 ## 3.0.1 — 2026-12-06
 
 ### Melhorias
