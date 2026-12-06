@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0 — 2026-12-06
+
+### Melhorias
+- **Seletor do chat em menu**: em vez de vários chips, um botão mostra o que está em uso (agente e modelo, N agentes ou o fluxo). O menu tem caixas de seleção para os agentes (com modelo e provedor), o modo "lado a lado / em sequência" e os fluxos, além do atalho "Gerenciar agentes e fluxos". Fecha com Esc ou clicando fora.
+
 ## 3.2.1 — 2026-12-06
 
 ### Novidades
