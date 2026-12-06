@@ -20,6 +20,7 @@
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'),
     check: svg('<path d="m3 8.5 3 3 7-7"/>'),
     code: svg('<path d="m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5l3.5 3.5-3.5 3.5"/>'),
+    bolt: svg('<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>'),
     keyboard: svg('<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M4.5 9.5h7"/>'),
     terminal: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8 10.5h3.5"/>'),
     clock: svg('<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>'),
@@ -556,6 +557,14 @@
   function answerActions(m) {
     const actions = h('div', 'msg-actions');
     if (m.partial) actions.appendChild(h('span', 'tag', 'parcial'));
+    if (m.applicable && !m.partial) {
+      // Vibing: aplica os arquivos da resposta no projeto (o VS Code mostra a prévia antes de gravar).
+      const v = withIcon('button', 'btn small primary vibing', ICON.bolt, `Vibing · aplicar ${m.applicable > 1 ? `${m.applicable} arquivos` : '1 arquivo'}`);
+      v.dataset.action = 'apply-answer';
+      v.dataset.messageId = m.id;
+      v.title = 'Aplica no projeto os arquivos desta resposta. Antes de gravar, o VS Code mostra o diff de cada arquivo para você confirmar.';
+      actions.appendChild(v);
+    }
     const a1 = withIcon('button', 'link-btn', ICON.copy, 'Copiar resposta');
     a1.dataset.action = 'copy-answer';
     actions.appendChild(a1);
@@ -1028,6 +1037,10 @@
     }
     if (action === 'dismiss-ask') {
       b.closest('.ask').remove();
+      return;
+    }
+    if (action === 'apply-answer') {
+      post({ type: 'applyAnswer', messageId: b.dataset.messageId });
       return;
     }
     if (action === 'open-file' || action === 'save-file' || action === 'save-all-files') {

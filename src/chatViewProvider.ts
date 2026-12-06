@@ -13,6 +13,7 @@ import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
 import { ServerManager, StartResult } from './serverManager';
 import { createWorkspaceTools } from './workspaceTools';
+import { applyAnswer, countApplicable } from './vibing';
 import { defaultStepName, renderTemplate, StepOutput, TemplateContext } from './flowTemplate';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
@@ -429,6 +430,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return this.typeCode(String(m.code ?? ''), String(m.lang ?? ''), m.target === 'terminal' ? 'terminal' : 'editor', !!m.execute, m.confirmedLabel);
       case 'openLink':
         return this.openLink(String(m.href ?? ''));
+      case 'applyAnswer':
+        return this.applyAnswer(String(m.messageId ?? ''));
       case 'openBotFile':
         return this.openBotFile(String(m.messageId ?? ''), Number(m.index));
       case 'saveBotFile':
@@ -1259,6 +1262,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return { stored, forward };
   }
 
+  /** Botão "Vibing": aplica no projeto os arquivos da resposta, com a prévia do VS Code. */
+  private async applyAnswer(messageId: string): Promise<void> {
+    const msg = this.messages.find((x) => x.id === messageId && x.role === 'bot');
+    if (!msg) return;
+    const files = (msg.files ?? [])
+      .filter((f) => f.saved)
+      .map((f) => ({ name: f.name, mime: f.mime, uri: vscode.Uri.joinPath(this.filesDir(msg.id), f.name) }));
+    try {
+      const r = await applyAnswer({ text: msg.text, files, agentName: msg.agentName ?? 'o agente' }, (ev) => this.log.info(ev));
+      this.post({ type: 'toast', level: r.level, text: r.message });
+    } catch (e) {
+      this.log.warn(`vibing: falha (${errMsg(e)})`);
+      this.post({ type: 'toast', level: 'warn', text: `Não foi possível aplicar: ${errMsg(e)}` });
+    }
+  }
+
   private botFile(messageId: string, index: number): { file: StoredFile; uri: vscode.Uri } | undefined {
     const msg = this.messages.find((x) => x.id === messageId);
     const file = Number.isInteger(index) ? msg?.files?.[index] : undefined;
@@ -1588,13 +1607,16 @@ interface ViewMessage extends StoredMessage {
   html?: string;
   specialists?: string[];
   codeBlocks?: CodeBlock[];
+  /** Arquivos que o botão "Vibing" aplicaria (0 = sem botão). */
+  applicable?: number;
 }
 
 function toView(m: StoredMessage): ViewMessage {
   if (m.role !== 'bot') return m;
   const { body, specialists } = extractSpecialists(m.text);
   const { html, codeBlocks } = renderMarkdown(body);
-  return { ...m, html, specialists, codeBlocks };
+  const applicable = countApplicable(m.text, m.files?.filter((f) => f.saved) ?? []);
+  return { ...m, html, specialists, codeBlocks, ...(applicable ? { applicable } : {}) };
 }
 
 /** MIME de um arquivo do agente: o informado, a extensão ou, sem nenhum dos dois, texto se o conteúdo for UTF-8 sem NUL. */

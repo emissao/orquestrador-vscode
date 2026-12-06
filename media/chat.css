@@ -403,3 +403,4 @@ body.vscode-high-contrast-light .hljs-comment { color: #515151; }
 body.vscode-high-contrast-light .hljs-string { color: #0f4a85; }
 body.vscode-high-contrast-light .hljs-keyword, body.vscode-high-contrast-light .hljs-literal { color: #0f4a85; font-weight: 600; }
 body.vscode-high-contrast .slot, body.vscode-high-contrast-light .slot { border-color: var(--vscode-contrastBorder); }
+.msg-actions .vibing { margin-right: 6px; }

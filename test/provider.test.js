@@ -845,3 +845,89 @@ test('fluxo: etapas nomeadas, {{steps.X.output}} e log de fluxo sem conteúdo', 
   assert.match(log, /fim ·/);
   assert.doesNotMatch(log, /pergunta-secreta-xyz|Revisão|TLS/, 'log de fluxo não tem conteúdo');
 });
+
+test('Vibing: aplica os arquivos da resposta com prévia; descartar não grava; protegidos e trechos ficam de fora', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-vibe-'));
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'antigo\r\n');
+  fs.writeFileSync(path.join(dir, 'main.tf'), 'a\nb\nc\n');
+  fs.writeFileSync(path.join(dir, '.env'), 'SEGREDO=1\n');
+  vscode.workspace.workspaceFolders = [{ name: 'proj', index: 0, uri: vscode.Uri.file(dir) }];
+  try {
+    const { v, p } = await setup([GPT()]);
+    const F = '```';
+    const text = [
+      '`app.ts`:',
+      `${F}ts`,
+      'novo',
+      F,
+      '',
+      `${F}diff`,
+      '--- a/main.tf',
+      '+++ b/main.tf',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '+B',
+      ' c',
+      F,
+      '',
+      '`docs/novo.md`',
+      `${F}md`,
+      '# Novo',
+      F,
+      '',
+      '`.env`',
+      `${F}env`,
+      'SEGREDO=2',
+      F,
+      '',
+      '`../fora.txt`',
+      `${F}text`,
+      'x',
+      F,
+      '',
+      '`src/parcial.ts`',
+      `${F}ts`,
+      'a',
+      '// ...',
+      F,
+    ].join('\n');
+    p.messages.push({ id: 'vibe1', role: 'bot', text, agentName: 'GPT', time: Date.now() });
+    vscode.__rejectEdit = true;
+    await v.send({ type: 'applyAnswer', messageId: 'vibe1' });
+    assert.equal(fs.readFileSync(path.join(dir, 'main.tf'), 'utf8'), 'a\nb\nc\n', 'descartado: nada muda');
+    const ed = vscode.__calls.edits.at(-1);
+    assert.equal(ed.options.isRefactoring, true);
+    assert.ok(ed.ops.every((o) => o.meta.needsConfirmation === true), 'tudo passa pela prévia');
+    assert.deepEqual(ed.ops.map((o) => [o.type, path.relative(dir, o.uri.fsPath).replace(/\\/g, '/')]), [
+      ['replace', 'src/app.ts'],
+      ['replace', 'main.tf'],
+      ['create', 'docs/novo.md'],
+    ]);
+    vscode.__rejectEdit = false;
+    await v.send({ type: 'applyAnswer', messageId: 'vibe1' });
+    assert.equal(fs.readFileSync(path.join(dir, 'src', 'app.ts'), 'utf8'), 'novo\r\n', 'achou src/app.ts pelo nome e manteve CRLF');
+    assert.equal(fs.readFileSync(path.join(dir, 'main.tf'), 'utf8'), 'a\nB\nc\n');
+    assert.equal(fs.readFileSync(path.join(dir, 'docs', 'novo.md'), 'utf8'), '# Novo\n');
+    assert.equal(fs.readFileSync(path.join(dir, '.env'), 'utf8'), 'SEGREDO=1\n');
+    assert.ok(!fs.existsSync(path.join(dir, '..', 'fora.txt')));
+    assert.ok(!fs.existsSync(path.join(dir, 'src', 'parcial.ts')));
+    const t = v.posted.filter((m) => m.type === 'toast').at(-1);
+    assert.match(t.text, /Aplicado em 3 arquivo\(s\)/);
+    assert.match(t.text, /\.env \(arquivo sensível\)/);
+    assert.match(t.text, /fora do projeto/);
+    assert.match(t.text, /código omitido/);
+  } finally {
+    vscode.workspace.workspaceFolders = undefined;
+    vscode.__rejectEdit = false;
+  }
+});
+
+test('Vibing: o botão só aparece quando a resposta tem arquivo para aplicar', async () => {
+  const { v } = await setup([GPT()], { select: (ids) => ({ ids: [ids.GPT], mode: 'parallel' }) });
+  ask(v, 'oi');
+  await idle(v);
+  const b = bots(v).at(-1);
+  assert.equal(b.applicable, undefined, 'resposta sem caminho de arquivo: sem botão');
+});

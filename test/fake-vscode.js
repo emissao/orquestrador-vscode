@@ -88,6 +88,19 @@ class FakeDocument {
   }
 }
 
+/** WorkspaceEdit mínimo: guarda as operações; applyEdit (abaixo) grava no disco se aceito. */
+class WorkspaceEdit {
+  constructor() {
+    this.ops = [];
+  }
+  replace(uri, range, text, meta) {
+    this.ops.push({ type: 'replace', uri, range, text, meta });
+  }
+  createFile(uri, options = {}, meta) {
+    this.ops.push({ type: 'create', uri, contents: options.contents, meta });
+  }
+}
+
 class FakeEditor {
   constructor(doc) {
     this.document = doc;
@@ -113,7 +126,7 @@ class FakeEditor {
   revealRange() {}
 }
 
-const calls = { clipboard: [], openExternal: [], opened: [], info: [], warn: [], commands: [], commandArgs: [], terminal: [], inputBox: [], panels: [], dialogs: [] };
+const calls = { clipboard: [], openExternal: [], opened: [], info: [], warn: [], commands: [], commandArgs: [], terminal: [], inputBox: [], panels: [], dialogs: [], edits: [] };
 const config = {};
 const inputQueue = [];
 const warnAnswers = [];
@@ -126,6 +139,7 @@ const api = {
   Position,
   Range,
   Selection,
+  WorkspaceEdit,
   FileType: { File: 1, Directory: 2 },
   ViewColumn: { Active: -1, Beside: -2, One: 1 },
   ConfigurationTarget: { Global: 1 },
@@ -187,8 +201,24 @@ const api = {
       update: async (k, v) => (config[k] = v),
     }),
     openTextDocument: async (o) => {
+      if (o instanceof Uri) {
+        const d = new FakeDocument(fs.readFileSync(o.fsPath, 'utf8'), o.fsPath);
+        d.save = async () => true;
+        return d;
+      }
       calls.opened.push(o);
       return new FakeDocument(o.content || '', 'Untitled-1', o.language);
+    },
+    textDocuments: [],
+    // Simula a prévia de refatoração: __rejectEdit = true é o usuário descartando.
+    applyEdit: async (edit, options) => {
+      calls.edits.push({ ops: edit.ops, options });
+      if (api.__rejectEdit) return false;
+      for (const op of edit.ops) {
+        fs.mkdirSync(path.dirname(op.uri.fsPath), { recursive: true });
+        fs.writeFileSync(op.uri.fsPath, op.type === 'create' ? Buffer.from(op.contents) : op.text);
+      }
+      return true;
     },
     fs: {
       stat: async (u) => {

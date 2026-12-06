@@ -19,7 +19,8 @@ export const MAX_TOOL_ROUNDS = 8;
 
 export const TOOLS_SYSTEM_NOTE =
   'Você tem ferramentas SOMENTE LEITURA para consultar o projeto do usuário: list_files, read_file e search_text. ' +
-  'Use-as quando precisar ver código ou configuração; não invente o conteúdo de arquivos. Arquivos de segredo não podem ser lidos.';
+  'Use-as quando precisar ver código ou configuração; não invente o conteúdo de arquivos. Arquivos de segredo não podem ser lidos. ' +
+  'Ao propor um arquivo, escreva o caminho dele (ex.: `src/app.ts`) na linha antes do bloco de código e mande o arquivo inteiro.';
 
 /** A API recusou as ferramentas (modelo ou servidor sem suporte)? */
 export function toolsUnsupported(e: unknown): boolean {

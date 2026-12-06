@@ -17,6 +17,9 @@
   - Mesmas proteções do contexto do projeto: respeita o `.gitignore`, nunca lê arquivos de segredo, mascara valores com cara de credencial e não sai da pasta do projeto (nem por `..` nem por link simbólico).
   - Funciona com OpenAI-compatible (incl. OmniRoute e Ollama) e Anthropic. Se o modelo não aceitar ferramentas, o agente responde normalmente, sem ler, e o log registra.
   - Desligado por padrão: agentes existentes continuam exatamente como antes.
+- **Botão Vibing (aplicar no projeto)**: quando a resposta traz arquivos, aparece **⚡ Vibing · aplicar N arquivos**. Um clique abre a prévia de alterações do próprio VS Code, com o diff de cada arquivo e caixas para escolher o que entra. Confirmando, os arquivos são gravados; Ctrl+Z desfaz.
+  - Entende o caminho no rótulo do bloco (```` ```ts src/app.ts ````), na linha antes dele (`` `src/app.ts` ``, `### main.tf`, `Arquivo: main.tf`) ou num comentário na 1ª linha (`// arquivo: src/app.ts`). Blocos `diff` são aplicados como patch, mesmo que o arquivo tenha mudado um pouco. Arquivos enviados pelo Copilot Studio também entram.
+  - Proteções: nada fora da pasta do projeto, nunca em arquivos de segredo, `.git` ou `node_modules`; trechos com código omitido (`// ...`) não substituem o arquivo (use **Digitar** para eles).
 
 - **Parâmetros por agente**: temperatura e máximo de tokens, além das instruções do sistema.
 - **Alternativas (fallback)**: até 3 provedor + modelo por agente, usados em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa. O chat avisa quando quem respondeu foi uma alternativa, e o log registra cada troca.
