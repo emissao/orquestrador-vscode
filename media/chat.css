@@ -446,3 +446,23 @@ body.vscode-high-contrast .slot, body.vscode-high-contrast-light .slot { border-
 .steps-done summary { cursor: pointer; user-select: none; }
 .steps-done summary:hover { color: var(--vscode-foreground); }
 .steps-done .steps { margin-top: 4px; }
+
+/* ------------------------------------------------------------ conversas */
+#convbar { position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 10px 4px; }
+.conv-trigger {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid transparent; background: transparent; color: var(--vscode-foreground); font: inherit; font-size: 0.9em; text-align: left;
+}
+.conv-trigger:hover, .conv-trigger[aria-expanded="true"] { background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--accent) 12%, transparent)); }
+.conv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.conv-trigger .caret { color: var(--muted); font-size: 0.85em; }
+.conv-running { flex: none; font-size: 0.8em; padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--vscode-foreground); }
+.conv-menu { top: calc(100% + 2px); bottom: auto; left: 10px; width: min(360px, calc(100vw - 20px)); }
+.conv-row { cursor: pointer; }
+.conv-row.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.conv-row .icon-btn { opacity: 0; }
+.conv-row:hover .icon-btn, .conv-row .icon-btn:focus-visible { opacity: 1; }
+.conv-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--border); }
+.conv-dot.busy { background: var(--accent); animation: pulse 1.2s infinite ease-in-out; }
+.conv-edit { flex: 1; min-width: 0; font: inherit; padding: 2px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 4px; }
+.btn.danger { background: var(--vscode-inputValidation-errorBackground, #5a1d1d); color: var(--vscode-foreground); border-color: var(--vscode-inputValidation-errorBorder, #be1100); }

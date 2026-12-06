@@ -1,0 +1,97 @@
+/* Portal no navegador: o chat usa as variáveis de tema do VS Code; aqui elas ganham valores (escuro e claro). */
+body.portal {
+  --vscode-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --vscode-font-size: 14px;
+  --vscode-editor-font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --vscode-editor-font-size: 13px;
+  --vscode-foreground: #e6edf3;
+  --vscode-editor-foreground: #e6edf3;
+  --vscode-descriptionForeground: #8d96a0;
+  --vscode-editor-background: #0e1116;
+  --vscode-sideBar-background: #11161d;
+  --vscode-editorWidget-background: #161b22;
+  --vscode-quickInput-background: #161b22;
+  --vscode-widget-border: #2a323c;
+  --vscode-panel-border: #2a323c;
+  --vscode-widget-shadow: rgba(0, 0, 0, 0.45);
+  --vscode-contrastBorder: transparent;
+  --vscode-focusBorder: #4f8cff;
+  --vscode-button-background: #2f6feb;
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-hoverBackground: #1f5fd8;
+  --vscode-button-border: transparent;
+  --vscode-button-secondaryBackground: #222a34;
+  --vscode-button-secondaryForeground: #e6edf3;
+  --vscode-button-secondaryHoverBackground: #2b3542;
+  --vscode-input-background: #0b0e13;
+  --vscode-input-foreground: #e6edf3;
+  --vscode-input-border: #2a323c;
+  --vscode-input-placeholderForeground: #6e7681;
+  --vscode-toolbar-hoverBackground: rgba(127, 127, 127, 0.16);
+  --vscode-list-hoverBackground: rgba(127, 127, 127, 0.12);
+  --vscode-textLink-foreground: #4f8cff;
+  --vscode-textLink-activeForeground: #79a8ff;
+  --vscode-textCodeBlock-background: #161b22;
+  --vscode-textPreformat-foreground: #e6edf3;
+  --vscode-textBlockQuote-background: rgba(127, 127, 127, 0.1);
+  --vscode-textBlockQuote-border: #3d444d;
+  --vscode-badge-background: #2f6feb;
+  --vscode-badge-foreground: #ffffff;
+  --vscode-keybindingLabel-background: rgba(127, 127, 127, 0.17);
+  --vscode-keybindingLabel-foreground: #e6edf3;
+  --vscode-errorForeground: #f85149;
+  --vscode-editorWarning-foreground: #d29922;
+  --vscode-inputValidation-errorBackground: #5a1d1d;
+  --vscode-inputValidation-errorBorder: #be1100;
+  --vscode-inputValidation-warningBackground: #352a05;
+  --vscode-inputValidation-warningBorder: #b89500;
+  --vscode-testing-iconPassed: #3fb950;
+  display: flex;
+  flex-direction: column;
+}
+@media (prefers-color-scheme: light) {
+  body.portal {
+    --vscode-foreground: #1f2328;
+    --vscode-editor-foreground: #1f2328;
+    --vscode-descriptionForeground: #59636e;
+    --vscode-editor-background: #ffffff;
+    --vscode-sideBar-background: #f6f8fa;
+    --vscode-editorWidget-background: #ffffff;
+    --vscode-quickInput-background: #ffffff;
+    --vscode-widget-border: #d1d9e0;
+    --vscode-panel-border: #d1d9e0;
+    --vscode-widget-shadow: rgba(31, 35, 40, 0.15);
+    --vscode-button-secondaryBackground: #eef1f4;
+    --vscode-button-secondaryForeground: #1f2328;
+    --vscode-button-secondaryHoverBackground: #e2e7ec;
+    --vscode-input-background: #ffffff;
+    --vscode-input-foreground: #1f2328;
+    --vscode-input-border: #c9d1d9;
+    --vscode-input-placeholderForeground: #8c959f;
+    --vscode-textCodeBlock-background: #f0f3f6;
+    --vscode-textPreformat-foreground: #1f2328;
+    --vscode-textBlockQuote-border: #d1d9e0;
+    --vscode-keybindingLabel-foreground: #1f2328;
+    --vscode-textLink-foreground: #0969da;
+    --vscode-textLink-activeForeground: #0550ae;
+    --vscode-inputValidation-errorBackground: #ffebe9;
+    --vscode-inputValidation-warningBackground: #fff8c5;
+  }
+}
+body.portal #app { flex: 1; min-height: 0; width: 100%; max-width: 1100px; margin: 0 auto; }
+
+#portal-nav {
+  flex: none; display: flex; align-items: center; gap: 18px; padding: 10px 18px;
+  border-bottom: 1px solid var(--vscode-widget-border); background: var(--vscode-editor-background);
+}
+.pn-brand { font-size: 1.05em; }
+#portal-nav nav { display: flex; gap: 4px; }
+.pn-tab { padding: 5px 12px; border-radius: 6px; color: var(--vscode-descriptionForeground); text-decoration: none; }
+.pn-tab:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+.pn-tab.on { background: color-mix(in srgb, var(--vscode-button-background) 18%, transparent); color: var(--vscode-foreground); font-weight: 600; }
+.pn-spacer { flex: 1; }
+.pn-conn { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+.pn-conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
+.pn-conn.on i { background: var(--vscode-testing-iconPassed); }
+.pn-conn.off i { background: var(--vscode-editorWarning-foreground); }
+.pn-msg { padding: 40px; text-align: center; }

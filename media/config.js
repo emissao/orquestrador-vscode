@@ -216,6 +216,8 @@
         ),
       );
     } else {
+      // Portal: o chat do Orquestrador também roda aqui no navegador.
+      right.append(h('a', { class: 'btn primary', href: '/chat', title: 'O mesmo chat do VS Code, aqui no navegador' }, icon('chat'), 'Abrir o chat'));
       const srv = state.aiServer;
       if (srv && srv.state !== 'unknown') {
         const label = { online: 'IA online', starting: 'IA iniciando…', offline: 'IA offline' }[srv.state] || '';
@@ -1385,6 +1387,7 @@
     const wrap = h('section', { class: 'section narrow' });
     wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces e ficam salvas no profile.'))));
     wrap.appendChild(renderProfile());
+    wrap.appendChild(renderSyncBox());
     wrap.appendChild(renderServerBox(s, dirty));
     wrap.appendChild(renderAutocompleteBox(s, dirty));
     const num = (k, label, hint, min) =>
@@ -1567,6 +1570,50 @@
   }
 
   /** Bloco "Profile": caminho, status, carregar outra pasta, chaves no arquivo. */
+  /** Sincronizar com o GitHub: repositório privado, chaves cifradas com a senha do usuário. */
+  function renderSyncBox() {
+    const sy = state.sync || { repo: '', hasPassphrase: false };
+    let busy = false;
+    const run = async (method) => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await api(method);
+        if (r && r.state) state = r.state;
+        settingsDraft = null;
+        settingsDirty = false;
+        render();
+        if (r && r.message) toast(r.message);
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        busy = false;
+      }
+    };
+    const last = sy.last ? `${sy.last.dir === 'push' ? 'Enviado' : 'Baixado'} em ${new Date(sy.last.at).toLocaleString('pt-BR')}` : 'Ainda não sincronizado neste computador.';
+    return h(
+      'div',
+      { class: 'profile-box' },
+      h('h2', { class: 'group-title first' }, 'Sincronizar com o GitHub ', sy.repo ? h('span', { class: 'pill' }, 'privado') : null),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Guarda provedores, agentes, fluxos, preferências e chaves num repositório PRIVADO seu. As chaves vão cifradas com uma senha que só você sabe (fica no cofre do VS Code de cada computador). Em outro PC: instale a extensão, clique em Baixar e use a mesma senha.',
+      ),
+      sy.repo
+        ? h('div', { class: 'status ok' }, icon('check'), 'Repositório ', h('code', {}, sy.repo), h('span', { class: 'muted' }, ` · ${last}`))
+        : h('div', { class: 'status' }, 'Nenhum repositório ainda: no primeiro envio você escolhe o nome (é criado privado).'),
+      h(
+        'div',
+        { class: 'profile-actions' },
+        h('button', { class: 'btn primary', onclick: () => run('syncPush') }, 'Enviar para o GitHub'),
+        h('button', { class: 'btn', onclick: () => run('syncPull') }, 'Baixar do GitHub'),
+        sy.repo ? h('button', { class: 'btn ghost', onclick: () => run('syncPassphrase'), title: 'Cria uma nova senha e reenvia as chaves cifradas com ela' }, 'Trocar senha') : null,
+        sy.repo ? h('button', { class: 'btn ghost', onclick: () => run('syncForget'), title: 'Esquece o repositório e a senha neste computador (nada é apagado no GitHub)' }, 'Desligar') : null,
+      ),
+    );
+  }
+
   function renderProfile() {
     const pf = state.profile;
     if (!pf) return h('div');

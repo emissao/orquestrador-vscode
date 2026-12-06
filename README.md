@@ -198,8 +198,11 @@ Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado 
 | Guardar os arquivos que o agente mandou | Na lista abaixo da resposta: **Abrir**, **Salvar** ou **Salvar todos**. |
 | Ver, copiar, trocar ou apagar uma chave | Aba **Provedores**, ao lado da chave mascarada: 👁 **Mostrar** (30 s), **Copiar**, ✏️ **Trocar**, 🗑️ **Remover**. |
 | Abrir a pasta do profile | Configuração → **Preferências** → **Abrir pasta**. |
-| Começar do zero | Botão **`+`** no topo do chat (**Nova conversa**). |
+| Começar outra conversa | Botão **`+`** no topo do chat (**Nova conversa**). A anterior fica guardada. |
+| Fazer várias tarefas ao mesmo tempo | Mande a pergunta, clique em **`+`** e mande outra. A primeira continua respondendo em segundo plano; o topo mostra **"1 rodando"**. |
+| Voltar a uma conversa, renomear ou apagar | Clique no **nome da conversa** no topo do chat: aparece a lista (● = respondendo). ✏️ renomeia, 🗑️ apaga (clique duas vezes). |
 | Configurar pelo navegador | Na tela de configuração, **Abrir no navegador**. Abre em `http://127.0.0.1:47615`, só no seu computador. |
+| Usar o Orquestrador no navegador (portal) | Na configuração aberta no navegador, clique em **Abrir o chat**. É o mesmo chat do VS Code (mesmas conversas e agentes), numa página maior. As abas **Chat** e **Configuração** ficam no topo. O VS Code precisa estar aberto. |
 
 ## Deu problema?
 
@@ -247,6 +250,18 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 > Ela **não se atualiza sozinha** (não vem da loja de extensões). Veja abaixo como atualizar.
 
 ## Levar a configuração para outro computador
+
+### Jeito mais fácil: sincronizar com o GitHub (com as chaves, cifradas)
+
+1. Em **Configurações → Preferências → Sincronizar com o GitHub**, clique em **Enviar para o GitHub**.
+2. O VS Code pede para entrar na sua conta do GitHub (só na primeira vez).
+3. Confirme o nome do repositório (ex.: `seu-usuario/orquestrador-config`). Se não existir, ele é criado **privado**.
+4. Crie uma **senha de sincronização** (mínimo 8 caracteres). Ela cifra as chaves antes de irem para o GitHub e fica só no cofre do VS Code deste computador. **Anote**: sem ela, ninguém abre as chaves, nem você.
+5. No outro computador: instale a extensão, clique em **Baixar do GitHub**, use o mesmo repositório e a mesma senha. Pronto: provedores, agentes, fluxos, preferências e chaves.
+
+Mudou algo? Clique em **Enviar** de novo. Se outro computador tiver enviado antes, a extensão avisa antes de sobrescrever. **Trocar senha** recifra as chaves com uma senha nova; **Desligar** esquece o repositório e a senha só neste computador (nada é apagado no GitHub). Repositório **público é recusado**.
+
+### Jeito manual: copiar a pasta
 
 Toda a configuração fica numa pasta de **profile** (por padrão `C:\Users\<você>\.orquestrador`), num arquivo `profile.json` legível. A pasta tem um `LEIA-ME.md` que explica o formato.
 

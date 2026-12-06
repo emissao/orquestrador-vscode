@@ -100,3 +100,71 @@ test('porta ocupada: usa a próxima', async () => {
     blocker.close();
   }
 });
+
+test('portal: chat no navegador por SSE + POST, com token, e só para a conexão aberta', async () => {
+  const received = [];
+  let sendToBrowser;
+  let closed = false;
+  const chatSrv = new ConfigServer(path.join(__dirname, '..', 'media'), async () => null, () => {}, (send) => {
+    sendToBrowser = send;
+    return { receive: async (m) => received.push(m), close: () => (closed = true) };
+  });
+  const url = new URL(await chatSrv.start(47750));
+  const b = `${url.protocol}//${url.host}`;
+  const t = url.searchParams.get('t');
+  try {
+    // Casca do chat: sem dados, com CSP por nonce; scripts e estilos servidos.
+    const page = await fetch(`${b}/chat`);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /portal\.js/);
+    assert.match(page.headers.get('content-security-policy') ?? html, /script-src 'nonce-/);
+    for (const f of ['/chat.js', '/chat.css', '/portal.js', '/portal.css']) assert.equal((await fetch(b + f)).status, 200, f);
+
+    // Eventos: sem token = 401.
+    assert.equal((await fetch(`${b}/chat/events`)).status, 401);
+    assert.equal((await fetch(`${b}/chat/events?t=errado`)).status, 401);
+
+    // Conecta e recebe o "olá" com o id da conexão.
+    const ac = new AbortController();
+    const res = await fetch(`${b}/chat/events?t=${t}`, { signal: ac.signal });
+    assert.equal(res.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+    const reader = res.body.getReader();
+    let buf = '';
+    const next = async () => {
+      while (!buf.includes('\n\n')) buf += new TextDecoder().decode((await reader.read()).value);
+      const i = buf.indexOf('\n\n');
+      const ev = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      return JSON.parse(ev.replace(/^data: /, ''));
+    };
+    const hello = await next();
+    assert.equal(hello.type, '_hello');
+
+    // Host → navegador.
+    sendToBrowser({ type: 'append', message: { text: 'oi' } });
+    assert.deepEqual(await next(), { type: 'append', message: { text: 'oi' } });
+
+    // Navegador → host: exige JSON, token e a conexão certa.
+    const post = (body, headers = {}) =>
+      fetch(`${b}/chat/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Orq-Token': t, ...headers }, body: JSON.stringify(body) });
+    assert.equal((await post({ clientId: hello.clientId, message: { type: 'send' } }, { 'X-Orq-Token': 'x' })).status, 401);
+    assert.equal((await post({ clientId: hello.clientId, message: {} }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await post({ clientId: 'outro', message: { type: 'send' } })).status, 409);
+    assert.equal((await post({ clientId: hello.clientId, message: { type: 'send', text: 'olá' } })).status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(received, [{ type: 'send', text: 'olá' }]);
+
+    // Fechar a aba encerra a conexão no host.
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(closed, true);
+  } finally {
+    chatSrv.stop();
+  }
+});
+
+test('portal: sem conector de chat, as rotas do chat não existem', async () => {
+  assert.equal((await req('GET', '/chat')).status, 404);
+  assert.equal((await req('GET', `/chat/events?t=${token}`)).status, 404);
+});

@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.8.0 — 2026-12-06
+
+### Novidades
+- **Portal no navegador**: além da configuração, o navegador agora tem o **chat** (`/chat`), com as mesmas funções do VS Code — conversas paralelas, agentes, fluxos, passos ao vivo, anexos, Vibing, Digitar. Abas **Chat** e **Configuração** no topo; tema claro/escuro.
+- É mais uma tela do mesmo chat: o que você faz no navegador aparece no VS Code e vice-versa. Agentes, conversas e chaves continuam só no VS Code; nenhuma chave vai para o navegador.
+- Segurança igual à da configuração: só `127.0.0.1`, token em todas as chamadas, Host/Origin conferidos, eventos por SSE e ações por POST JSON.
+
+## 3.7.0 — 2026-12-06
+
+### Novidades
+- **Conversas paralelas**: "Nova conversa" guarda a atual em vez de apagar. Cada conversa tem histórico, agentes (memória) e botão Parar próprios, e várias podem responder ao mesmo tempo. No topo do chat, o nome da conversa abre a lista (● = respondendo, "N rodando" = em segundo plano), com renomear e apagar. Ao voltar para uma conversa que ainda responde, o relógio, os passos e o texto parcial reaparecem. Até 30 conversas guardadas por projeto; o histórico antigo vira a primeira conversa.
+
+### Por dentro
+- O arquivo central do chat foi dividido: `src/chat/conversation.ts` (envio, fluxos, erros), `src/chat/settingsController.ts` (configuração, chaves, servidor, GitHub) e `chatViewProvider.ts` (ponte com as telas), que caiu de ~1.350 para ~680 linhas.
+
+## 3.6.0 — 2026-12-06
+
+### Novidades
+- **Sincronizar com o GitHub** (Preferências, ou comandos "Sincronizar: enviar/baixar"): guarda provedores, agentes, fluxos, preferências e chaves num repositório **privado** da sua conta (criado na primeira vez; repositório público é recusado). Login pela conta do GitHub do próprio VS Code.
+- As chaves vão **cifradas** (AES-256-GCM, senha derivada com scrypt). A senha fica só no SecretStorage de cada computador; nem o token, nem a senha, nem as chaves aparecem em logs ou mensagens.
+- Aviso antes de sobrescrever quando outro computador enviou depois; "Trocar senha" recifra; "Desligar" esquece o repositório só neste computador.
+
 ## 3.5.0 — 2026-12-06
 
 ### Novidades

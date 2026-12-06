@@ -189,6 +189,34 @@ export class ProfileManager {
     };
   }
 
+  /** Sincronização: a configuração atual sem chaves + todas as chaves (quem chama as cifra). */
+  async exportForSync(): Promise<{ profile: ProfileData; secrets: Record<string, string> }> {
+    const profile = await this.snapshot();
+    profile.updatedAt = new Date().toISOString();
+    profile.includeSecrets = false;
+    delete profile.secrets;
+    const secrets: Record<string, string> = {};
+    for (const p of this.store.providers()) {
+      if (!needsSecret(p)) continue;
+      const v = await this.store.getSecret(p.id);
+      if (v) secrets[p.id] = v;
+    }
+    return { profile, secrets };
+  }
+
+  /** Sincronização: aplica a configuração baixada (chaves vão só para o SecretStorage) e regrava o profile local. */
+  async importFromSync(profile: ProfileData, secrets: Record<string, string>): Promise<void> {
+    const keep = this.includeSecrets;
+    const clean: ProfileData = { ...profile, includeSecrets: keep };
+    delete clean.secrets;
+    await this.apply(clean, serializeProfile(clean));
+    for (const [id, v] of Object.entries(secrets)) {
+      if (this.store.providers().some((p) => p.id === id) && (await this.store.getSecret(id)) !== v) await this.store.setSecret(id, v);
+    }
+    this.lastWritten = undefined;
+    await this.flush();
+  }
+
   private async create(dir: string): Promise<void> {
     await fsp.mkdir(dir, { recursive: true });
     const readme = path.join(dir, README_FILE);

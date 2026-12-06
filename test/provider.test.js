@@ -378,7 +378,7 @@ test('arquivos do agente: aparecem na resposta, abrem, salvam e são apagados na
   const dir = path.join(ctx.globalStorageUri.fsPath, 'bot-files', bot.id);
   assert.equal(fs.readFileSync(path.join(dir, 'main.tf'), 'utf8'), dl.FILES['main.tf']);
   // O histórico guarda só os metadados, não o conteúdo.
-  assert.ok(!ctx.workspaceState._store.get('orquestrador.history.v1').includes('azurerm_resource_group'));
+  assert.ok(!JSON.stringify(ctx.workspaceState._store.get('orquestrador.conversations.v1')).includes('azurerm_resource_group'));
 
   // Abrir: arquivo gravado no editor; falhou → abre o link.
   await v.send({ type: 'openBotFile', messageId: bot.id, index: 0 });
@@ -405,9 +405,14 @@ test('arquivos do agente: aparecem na resposta, abrem, salvam e são apagados na
   assert.ok(fs.existsSync(path.join(out, 'terraform.tfvars.example')));
   assert.ok(!fs.existsSync(path.join(out, 'faltando.tf')));
 
+  // Nova conversa guarda a anterior (e os arquivos); apagar a conversa apaga os arquivos.
   await p.newChat();
   await new Promise((r) => setTimeout(r, 50));
-  assert.ok(!fs.existsSync(dir), 'nova conversa apaga os arquivos');
+  assert.ok(fs.existsSync(dir), 'nova conversa mantém a anterior');
+  const old = p.conversationIds().find((id) => id !== p.activeConversationId);
+  await p.deleteConversation(old);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!fs.existsSync(dir), 'apagar a conversa apaga os arquivos');
   fs.rmSync(out, { recursive: true, force: true });
 });
 
@@ -939,4 +944,86 @@ test('rótulo dos passos: mostra caminho/termo, nunca conteúdo', () => {
   assert.match(w, /x\.ts.*aprovação/);
   assert.doesNotMatch(w, /SEGREDO/);
   assert.equal(toolStepLabel('read_file', 'não é json'), 'Lendo arquivo');
+});
+
+test('sincronização: exporta chaves à parte e importa de volta (chaves só no cofre, profile sem chaves)', async () => {
+  const { p } = await setup([DL(), GPT()]);
+  const dir = process.env.ORQUESTRADOR_PROFILE_DIR;
+  const out = await p.profile.exportForSync();
+  assert.equal(out.profile.includeSecrets, false);
+  assert.equal(out.profile.secrets, undefined);
+  assert.ok(Object.keys(out.secrets).length >= 1);
+  const [provId, key] = Object.entries(out.secrets)[0];
+  const renamed = { ...out.profile, agents: out.profile.agents.map((a) => ({ ...a, name: `${a.name} (nuvem)` })) };
+  await p.store.setSecret(provId, 'outra-chave-local-0000');
+  await p.profile.importFromSync(renamed, out.secrets);
+  assert.ok(p.store.list().every((a) => a.name.endsWith('(nuvem)')));
+  assert.equal(await p.store.getSecret(provId), key);
+  await p.profile.flush();
+  const raw = fs.readFileSync(path.join(dir, 'profile.json'), 'utf8');
+  assert.ok(!raw.includes(key));
+  assert.match(raw, /\(nuvem\)/);
+});
+
+test('conversas paralelas: uma responde em segundo plano enquanto a outra é usada; trocar redesenha', async () => {
+  const { p, v } = await setup([GPT()], { select: (ids) => ({ ids: [ids.GPT] }) });
+  const first = p.activeConversationId;
+  const doneFirst = v.waitFor((m) => m.type === 'busy' && m.busy === false && m.convId === first, 30000);
+  ask(v, 'primeira [lento]');
+  await v.waitFor((m) => m.type === 'busy' && m.busy === true && m.convId === first);
+
+  // Nova conversa enquanto a primeira ainda responde: a primeira fica guardada e segue rodando.
+  const init2 = v.waitFor((m) => m.type === 'init' && m.convId !== first);
+  await p.newChat();
+  const second = (await init2).convId;
+  assert.notEqual(second, first);
+  assert.equal((await init2).busy, false, 'a nova conversa começa livre');
+  const doneSecond = v.waitFor((m) => m.type === 'busy' && m.busy === false && m.convId === second, 30000);
+  ask(v, 'segunda');
+  await doneSecond;
+  await doneFirst;
+
+  assert.equal(p.conversationIds().length, 2);
+  const list = v.posted.filter((m) => m.type === 'conversations').at(-1);
+  assert.deepEqual(list.items.map((c) => c.title).sort(), ['primeira [lento]', 'segunda']);
+  assert.ok(list.items.every((c) => !c.busy && c.questions === 1));
+
+  // Trocar de volta: a primeira tem a resposta completa.
+  const back = v.waitFor((m) => m.type === 'init' && m.convId === first);
+  v.send({ type: 'switchConv', id: first });
+  const init1 = await back;
+  assert.ok(init1.messages.some((m) => m.role === 'bot' && m.text), 'resposta da conversa em segundo plano foi guardada');
+  assert.equal(p.messages.filter((m) => m.role === 'user')[0].text, 'primeira [lento]');
+
+  // Renomear e apagar.
+  const renamed = v.waitFor((m) => m.type === 'conversations' && m.items.some((c) => c.title === 'Minha tarefa'));
+  v.send({ type: 'renameConv', id: second, title: 'Minha tarefa' });
+  await renamed;
+  await p.deleteConversation(second);
+  assert.deepEqual(p.conversationIds(), [first]);
+});
+
+test('portal: o chat do navegador é mais uma tela do mesmo chat (mesma conversa, mesmas respostas)', async () => {
+  const { p, v } = await setup([GPT()], { select: (ids) => ({ ids: [ids.GPT] }) });
+  const got = [];
+  const conn = p.connectChat((m) => got.push(JSON.parse(JSON.stringify(m))));
+  await conn.receive({ type: 'ready' });
+  const init = got.find((m) => m.type === 'init');
+  assert.equal(init.convId, p.activeConversationId);
+  assert.equal(init.agents[0].name, 'GPT');
+  assert.equal(JSON.stringify(init).includes(oa.KEY), false, 'nenhuma chave vai para o navegador');
+
+  // Pergunta feita no navegador: a resposta aparece nas duas telas.
+  const done = v.waitFor((m) => m.type === 'busy' && m.busy === false);
+  await conn.receive({ type: 'send', text: 'pelo navegador', attachments: [], contexts: [] });
+  await done;
+  assert.ok(got.some((m) => m.type === 'append' && m.message.role === 'bot'));
+  assert.ok(v.posted.some((m) => m.type === 'append' && m.message.role === 'user' && m.message.text === 'pelo navegador'));
+  await conn.receive(null);
+  await conn.receive({ nada: 1 });
+  conn.close();
+  const before = got.length;
+  ask(v, 'depois de fechar');
+  await v.waitFor((m) => m.type === 'busy' && m.busy === false);
+  assert.equal(got.length, before, 'aba fechada não recebe mais nada');
 });
