@@ -166,6 +166,8 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 
 > O modelo não aceita ferramentas? Tudo bem: o agente responde normalmente, só não lê o projeto.
 
+> **Quer que o agente saiba o que está instalado no seu computador?** Nas configurações do VS Code, ligue **Orquestrador: Project Context Environment**. Daí, ao enviar o *Contexto do projeto*, vai junto um inventário: as linguagens do projeto, as versões instaladas (node, npm, python, go, dotnet, terraform…) e avisos como *"falta rodar `npm install`"* ou *"falta rodar `terraform init`"*. Ele só consulta versões; nunca instala nada.
+
 ## Passo 10 — Autocompletar enquanto digita (opcional)
 
 Igual ao Copilot: você digita e aparece uma sugestão **em cinza**. **Tab** aceita, **Esc** ignora.
