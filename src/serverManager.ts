@@ -158,10 +158,12 @@ export class ServerManager {
     }
   }
 
-  /** Ao sair do VS Code: encerra só o que a extensão iniciou. */
+  /**
+   * Ao sair do VS Code: NÃO encerra o servidor. A extensão é só cliente da API (ex.: OmniRoute);
+   * o servidor continua rodando e atendendo outros clientes. Parar é sempre um pedido explícito.
+   */
   dispose(): void {
     this.disposed = true;
-    this.terminal?.dispose();
     this.terminal = undefined;
     this.listeners.clear();
   }

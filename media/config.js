@@ -1483,7 +1483,7 @@
         'Servidor de IA ',
         h('span', { class: `pill server-${srv.state}`, title: srv.owned ? 'Iniciado pelo Orquestrador' : '' }, label),
       ),
-      h('p', { class: 'muted small' }, 'O comando que sobe o seu servidor local (ex.: OmniRoute). Se ele já estiver no ar, nada é aberto de novo. Ao fechar o VS Code, o Orquestrador só encerra o servidor que ele mesmo iniciou.'),
+      h('p', { class: 'muted small' }, 'O comando que sobe o seu servidor local (ex.: OmniRoute). Se ele já estiver no ar, nada é aberto de novo. O Orquestrador é só cliente da API: fechar o VS Code nunca derruba o servidor.'),
       h(
         'label',
         { class: 'field' },

@@ -32,7 +32,7 @@
 - **Servidor de IA gerenciado** (OmniRoute ou outro):
   - Indicador na barra de status: **● IA** online / **○ IA** offline (verifica a cada 30 s pela URL de saúde, padrão `http://localhost:20128/api/monitoring/health`). Clique para iniciar ou parar.
   - **Iniciar** não abre uma segunda instância: se o servidor já responde, nada é executado. Depois de rodar o comando, espera ficar online (até `orquestrador.serverStartTimeoutSeconds`, padrão 60 s).
-  - **Parar** (botão em Preferências e comando *Parar o servidor de IA*) e o fechamento do VS Code só encerram o servidor que o próprio Orquestrador iniciou.
+  - O Orquestrador é só cliente da API do servidor (ex.: OmniRoute em `localhost:20128/v1`): não ocupa a porta e fechar o VS Code nunca derruba o servidor. **Parar** (botão em Preferências) só existe para a instância que ele mesmo iniciou.
   - Na primeira ativação da 3.0 é cadastrado o provedor **OmniRoute** (`http://localhost:20128/v1`), sem modelo fixo: escolha o combo em Agentes. Apagado, ele não volta.
 
 ### Mudanças

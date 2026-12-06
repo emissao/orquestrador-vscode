@@ -95,10 +95,10 @@ test('launch devolve logo; sem comando não faz nada; terminal fechado pelo usu�
   m.dispose();
 });
 
-test('dispose ao sair: fecha só o terminal aberto pela extensão', async () => {
+test('dispose ao sair: o servidor continua rodando', async () => {
   const { m, terms } = make();
   void m.start();
   await new Promise((r) => setTimeout(r, 20));
   m.dispose();
-  assert.equal(terms[0].disposed, true);
+  assert.equal(terms[0].disposed, false);
 });
