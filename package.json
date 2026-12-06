@@ -120,6 +120,12 @@
         "icon": "$(file-symlink-file)"
       },
       {
+        "command": "orquestrador.autocompletePick",
+        "title": "Autocompletar: escolher agente ou desligar",
+        "category": "Orquestrador",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "orquestrador.startServer",
         "title": "Iniciar servidor de IA no terminal",
         "category": "Orquestrador",

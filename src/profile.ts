@@ -29,6 +29,8 @@ export const SETTINGS_TYPES = {
   serverHealthUrl: 'string',
   serverStartTimeoutSeconds: 'number',
   serverStatusBar: 'boolean',
+  'autocomplete.enabled': 'boolean',
+  'autocomplete.agentId': 'string',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];

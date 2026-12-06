@@ -31,7 +31,9 @@
         "serverCwd": { "type": "string" },
         "serverHealthUrl": { "type": "string" },
         "serverStartTimeoutSeconds": { "type": "number", "minimum": 5 },
-        "serverStatusBar": { "type": "boolean" }
+        "serverStatusBar": { "type": "boolean" },
+        "autocomplete.enabled": { "type": "boolean" },
+        "autocomplete.agentId": { "type": "string" }
       }
     },
     "providers": {
