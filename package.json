@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.8.1",
+  "version": "3.9.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -157,6 +157,12 @@
       {
         "command": "orquestrador.syncPull",
         "title": "Sincronizar: baixar configuração do GitHub",
+        "category": "Orquestrador",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "orquestrador.importConfig",
+        "title": "Importar configuração (GitHub ou computador)",
         "category": "Orquestrador",
         "icon": "$(cloud-download)"
       }

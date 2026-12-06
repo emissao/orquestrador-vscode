@@ -268,6 +268,8 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 
 ## Levar a configuração para outro computador
 
+**Computador novo?** Instale a extensão: na primeira vez ela pergunta **Do GitHub** ou **Do computador** e já deixa tudo configurado. Depois, os mesmos botões ficam em **Configurações → Preferências → Importar ou salvar configuração**.
+
 ### Jeito mais fácil: sincronizar com o GitHub (com as chaves, cifradas)
 
 1. Em **Configurações → Preferências → Sincronizar com o GitHub**, clique em **Enviar para o GitHub**.

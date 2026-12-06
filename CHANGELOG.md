@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.9.0 — 2026-12-06
+
+### Novidades
+- **Importar configuração** num lugar só: em Preferências, o bloco **Importar ou salvar configuração** tem **Importar do GitHub**, **Importar do computador** (pasta com profile.json) e **Salvar no GitHub**. Também pelo comando *Orquestrador: Importar configuração (GitHub ou computador)*.
+- **Instalação nova já pergunta**: na primeira vez, sem agentes nem GitHub configurado, o VS Code oferece importar do GitHub ou do computador. Aparece uma vez só; "Começar do zero" segue como antes.
+
 ## 3.8.1 — 2026-12-06
 
 ### Correções
