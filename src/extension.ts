@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ChatViewProvider } from './chatViewProvider';
 import { isSecretKey } from './agents';
+import { registerAutocomplete } from './features/autocomplete';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // Só eventos (status HTTP, tempos, erros) — nunca conteúdo, token ou segredo.
@@ -86,6 +87,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     log.warn(`profile não carregado: ${(e as { code?: string })?.code ?? 'erro'}`);
   }
   await seedOmniRoute(context, provider, log);
+  // Autocompletar (opcional, desligado por padrão).
+  context.subscriptions.push(registerAutocomplete({ store: provider.store, makeProvider: (a) => provider.providerForAgent(a), log: (ev) => log.info(ev) }));
   log.info('extensão ativada');
 }
 

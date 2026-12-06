@@ -164,6 +164,17 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 
 > O modelo não aceita ferramentas? Tudo bem: o agente responde normalmente, só não lê o projeto.
 
+## Passo 10 — Autocompletar enquanto digita (opcional)
+
+Igual ao Copilot: você digita e aparece uma sugestão **em cinza**. **Tab** aceita, **Esc** ignora.
+
+1. Tenha pelo menos um agente de **API** (OmniRoute, OpenAI, Anthropic, Ollama…). Prefira um modelo **rápido**.
+2. `Ctrl+,` (Configurações) → procure **orquestrador autocomplete** → marque **Enabled**.
+3. (Opcional) Em **Agent Id**, escolha o agente. Vazio = o primeiro agente de API.
+4. Abra um arquivo `.ts` (ou qualquer outro), comece a digitar e espere meio segundo.
+
+Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado no [Continue](https://github.com/continuedev/continue) (Apache-2.0) — veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
+
 ## Coisas úteis no dia a dia
 
 | Quero… | Como |
@@ -244,4 +255,4 @@ Quer as chaves no profile também? Em **Preferências**, ligue **Incluir chaves 
 
 ---
 
-Quer mexer no código? Veja o [guia de desenvolvimento](DESENVOLVIMENTO.md). Histórico de versões no [CHANGELOG](CHANGELOG.md). Licença [MIT](LICENSE).
+Quer mexer no código? Veja o [guia de desenvolvimento](DESENVOLVIMENTO.md). Histórico de versões no [CHANGELOG](CHANGELOG.md). Licença [MIT](LICENSE). Código de terceiros: [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).

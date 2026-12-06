@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -252,6 +252,28 @@
           "type": "string",
           "default": "",
           "description": "Pasta onde o comando do servidor roda (vazio = pasta do workspace ou a pasta do usuário)."
+        },
+        "orquestrador.autocomplete.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Autocompletar código enquanto você digita (texto em cinza; Tab aceita). Usa um agente de API (OpenAI-compatible, OmniRoute, Anthropic, Ollama). Baseado no Continue (Apache-2.0)."
+        },
+        "orquestrador.autocomplete.agentId": {
+          "type": "string",
+          "default": "",
+          "description": "Id do agente usado no autocompletar (vazio = o primeiro agente de API). Prefira um modelo rápido."
+        },
+        "orquestrador.autocomplete.debounceMs": {
+          "type": "number",
+          "default": 400,
+          "minimum": 100,
+          "description": "Espera depois da última tecla antes de pedir a sugestão (ms)."
+        },
+        "orquestrador.autocomplete.maxTokens": {
+          "type": "number",
+          "default": 128,
+          "minimum": 16,
+          "description": "Tamanho máximo da sugestão (tokens)."
         },
         "orquestrador.serverHealthUrl": {
           "type": "string",
