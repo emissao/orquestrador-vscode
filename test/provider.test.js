@@ -378,7 +378,7 @@ test('arquivos do agente: aparecem na resposta, abrem, salvam e são apagados na
   const dir = path.join(ctx.globalStorageUri.fsPath, 'bot-files', bot.id);
   assert.equal(fs.readFileSync(path.join(dir, 'main.tf'), 'utf8'), dl.FILES['main.tf']);
   // O histórico guarda só os metadados, não o conteúdo.
-  assert.ok(!ctx.workspaceState._store.get('orquestrador.history.v1').includes('azurerm_resource_group'));
+  assert.ok(!JSON.stringify(ctx.workspaceState._store.get('orquestrador.conversations.v1')).includes('azurerm_resource_group'));
 
   // Abrir: arquivo gravado no editor; falhou → abre o link.
   await v.send({ type: 'openBotFile', messageId: bot.id, index: 0 });
@@ -405,9 +405,14 @@ test('arquivos do agente: aparecem na resposta, abrem, salvam e são apagados na
   assert.ok(fs.existsSync(path.join(out, 'terraform.tfvars.example')));
   assert.ok(!fs.existsSync(path.join(out, 'faltando.tf')));
 
+  // Nova conversa guarda a anterior (e os arquivos); apagar a conversa apaga os arquivos.
   await p.newChat();
   await new Promise((r) => setTimeout(r, 50));
-  assert.ok(!fs.existsSync(dir), 'nova conversa apaga os arquivos');
+  assert.ok(fs.existsSync(dir), 'nova conversa mantém a anterior');
+  const old = p.conversationIds().find((id) => id !== p.activeConversationId);
+  await p.deleteConversation(old);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!fs.existsSync(dir), 'apagar a conversa apaga os arquivos');
   fs.rmSync(out, { recursive: true, force: true });
 });
 
