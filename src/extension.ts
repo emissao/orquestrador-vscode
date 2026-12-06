@@ -46,6 +46,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.commands.registerCommand('orquestrador.syncPush', () => runSyncCommand(provider, 'syncPush')),
     vscode.commands.registerCommand('orquestrador.syncPull', () => runSyncCommand(provider, 'syncPull')),
+    vscode.commands.registerCommand('orquestrador.importConfig', () => importConfig(provider)),
     vscode.commands.registerCommand('orquestrador.serverToggle', () => toggleServer(provider)),
     vscode.window.onDidCloseTerminal((t) => provider.aiServer.terminalClosed(t)),
     vscode.commands.registerCommand('orquestrador.showLog', () => log.show()),
@@ -89,6 +90,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     log.warn(`profile não carregado: ${(e as { code?: string })?.code ?? 'erro'}`);
   }
   await seedOmniRoute(context, provider, log);
+  void offerImportOnFirstRun(context, provider);
   // Autocompletar (opcional, desligado por padrão).
   context.subscriptions.push(registerAutocomplete({ store: provider.store, makeProvider: (a) => provider.providerForAgent(a), log: (ev) => log.info(ev) }));
   log.info('extensão ativada');
@@ -170,6 +172,51 @@ function serverStatusBar(provider: ChatViewProvider): vscode.Disposable & { refr
 
 export function deactivate(): void {
   /* recursos liberados via context.subscriptions */
+}
+
+type ImportHost = ChatViewProvider;
+
+/** Importar configuração: do GitHub (repositório privado) ou de uma pasta com profile.json. */
+async function importConfig(provider: ImportHost): Promise<void> {
+  const pick = await vscode.window.showQuickPick(
+    [
+      { label: '$(github) Do GitHub', description: 'repositório privado, chaves cifradas com a sua senha', id: 'github' as const },
+      { label: '$(folder) Do computador', description: 'uma pasta com profile.json (OneDrive, pendrive…)', id: 'local' as const },
+    ],
+    { title: 'Orquestrador: importar configuração', placeHolder: 'De onde vem a sua configuração?' },
+  );
+  if (!pick) return;
+  if (pick.id === 'github') return runSyncCommand(provider, 'syncPull');
+  return importLocal(provider);
+}
+
+async function importLocal(provider: ImportHost): Promise<void> {
+  try {
+    const dir = await provider.profile.pickFolder();
+    if (!dir) return;
+    const r = await provider.profile.switchTo(dir);
+    if (r.message) void vscode.window.showInformationMessage(`Orquestrador: ${r.message}`);
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Orquestrador: ${e instanceof Error ? e.message : 'falha ao importar'}`);
+  }
+}
+
+const WELCOME_SHOWN = 'orquestrador.importOffered';
+
+/** Instalação nova (sem agentes e sem GitHub configurado): oferece importar uma vez só. */
+async function offerImportOnFirstRun(context: vscode.ExtensionContext, provider: ImportHost): Promise<void> {
+  if (context.globalState.get<boolean>(WELCOME_SHOWN)) return;
+  await context.globalState.update(WELCOME_SHOWN, true);
+  const repo = (vscode.workspace.getConfiguration('orquestrador').get<string>('sync.repo', '') || '').trim();
+  if (repo || provider.store.list().length) return;
+  const r = await vscode.window.showInformationMessage(
+    'Orquestrador: já usa em outro computador? Importe sua configuração (agentes, provedores, fluxos e chaves).',
+    'Do GitHub',
+    'Do computador',
+    'Começar do zero',
+  );
+  if (r === 'Do GitHub') await runSyncCommand(provider, 'syncPull');
+  else if (r === 'Do computador') await importLocal(provider);
 }
 
 async function runSyncCommand(provider: { runSync(m: 'syncPush' | 'syncPull'): Promise<string | undefined> }, m: 'syncPush' | 'syncPull'): Promise<void> {

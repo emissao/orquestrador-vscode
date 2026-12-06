@@ -1394,6 +1394,7 @@
     const dirty = () => (settingsDirty = true);
     const wrap = h('section', { class: 'section narrow' });
     wrap.appendChild(h('div', { class: 'section-head' }, h('div', {}, h('h1', {}, 'Preferências'), h('p', { class: 'muted' }, 'Valem para todos os workspaces e ficam salvas no profile.'))));
+    wrap.appendChild(renderImportBox());
     wrap.appendChild(renderProfile());
     wrap.appendChild(renderSyncBox());
     wrap.appendChild(renderServerBox(s, dirty));
@@ -1574,6 +1575,47 @@
         srv.owned ? h('button', { class: 'btn', onclick: stop }, 'Parar') : null,
         h('button', { class: 'btn ghost', onclick: check, title: 'Verificar agora' }, icon('refresh'), 'Verificar'),
       ),
+    );
+  }
+
+  /** Importar / salvar: o atalho para levar a configuração inteira a outro computador. */
+  function renderImportBox() {
+    const run = async (method, params) => {
+      try {
+        const r = await api(method, params);
+        if (r && r.state) state = r.state;
+        if (r && (r.changed || method === 'syncPull')) {
+          settingsDraft = null;
+          settingsDirty = false;
+          profilePathDraft = null;
+        }
+        render();
+        if (r && r.message) toast(r.message);
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    const fromComputer = async () => {
+      try {
+        const r = await api('pickProfileFolder');
+        if (r && r.path) await run('setProfilePath', { path: r.path });
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    return h(
+      'div',
+      { class: 'profile-box' },
+      h('h2', { class: 'group-title first' }, 'Importar ou salvar configuração'),
+      h('p', { class: 'muted small' }, 'Instalou num computador novo? Importe e fica tudo pronto: provedores, agentes, fluxos, preferências e chaves.'),
+      h(
+        'div',
+        { class: 'profile-actions' },
+        h('button', { class: 'btn primary', type: 'button', onclick: () => run('syncPull') }, icon('cloud'), 'Importar do GitHub'),
+        h('button', { class: 'btn', type: 'button', onclick: fromComputer }, icon('folder'), 'Importar do computador'),
+        h('button', { class: 'btn', type: 'button', onclick: () => run('syncPush') }, icon('up'), 'Salvar no GitHub'),
+      ),
+      h('p', { class: 'hint' }, 'GitHub: repositório privado seu, chaves cifradas com a sua senha. Computador: uma pasta com profile.json (OneDrive, pendrive…).'),
     );
   }
 

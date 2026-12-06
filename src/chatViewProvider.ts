@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { AgentConfig, AgentStore, PROFILE_STATE_KEYS, ProviderConfig, needsSecret, secretKeyFor } from './agents';
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
+import { buildEnvironmentInventory } from './environmentInventory';
 import type { StartResult } from './serverManager';
 import { applyAnswer } from './vibing';
 import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
@@ -529,6 +530,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
       void vscode.window.showInformationMessage('Orquestrador: nenhum arquivo encontrado no workspace.');
       return;
     }
+    // Opcional: o que o projeto pede x o que está instalado na máquina (só comandos de versão).
+    let envNote = '';
+    if (vscode.workspace.getConfiguration('orquestrador').get<boolean>('projectContextEnvironment', false)) {
+      try {
+        const inv = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Orquestrador: conferindo o ambiente…' }, () =>
+          buildEnvironmentInventory(folders.map((f) => ({ name: f.name, dir: f.uri.fsPath }))),
+        );
+        snap.text += `
+
+${inv.text}
+`;
+        envNote = `Ambiente: ${inv.ecosystems.length} linguagem(ns)${inv.missing.length ? `, faltando: ${inv.missing.join(', ')}` : ''}${inv.warnings ? `, ${inv.warnings} aviso(s)` : ''}.`;
+      } catch (e) {
+        this.log.warn(`inventário do ambiente: falha (${errMsg(e)})`);
+      }
+    }
     const sk = snap.skipped;
     const detail = [
       `${snap.included.length} de ${snap.files} arquivo(s) com conteúdo (~${Math.max(1, Math.round(snap.contentBytes / 1024))} KB${snap.source === 'git' ? ', respeitando o .gitignore' : ''}).`,
@@ -536,6 +553,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
       snap.redactedLines ? `Valores com cara de credencial mascarados: ${snap.redactedLines}.` : '',
       sk.budget.length || sk.large.length ? `Sem conteúdo por tamanho: ${sk.budget.length + sk.large.length} (limite em orquestrador.projectContextMaxKB = ${kb} KB).` : '',
       sk.binary.length + sk.generated.length ? `Binários e gerados (só na árvore): ${sk.binary.length + sk.generated.length}.` : '',
+      envNote,
       'O texto vai para os agentes selecionados junto com a próxima pergunta.',
     ]
       .filter(Boolean)

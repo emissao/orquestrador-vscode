@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.8.1",
+  "version": "3.10.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -157,6 +157,12 @@
       {
         "command": "orquestrador.syncPull",
         "title": "Sincronizar: baixar configuração do GitHub",
+        "category": "Orquestrador",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "orquestrador.importConfig",
+        "title": "Importar configuração (GitHub ou computador)",
         "category": "Orquestrador",
         "icon": "$(cloud-download)"
       }
@@ -326,6 +332,11 @@
           "minimum": 32,
           "maximum": 4096,
           "description": "Contexto do projeto: quanto conteúdo de arquivos (KB) entra no retrato enviado aos agentes. A árvore de arquivos vai sempre."
+        },
+        "orquestrador.projectContextEnvironment": {
+          "type": "boolean",
+          "default": false,
+          "description": "Contexto do projeto: inclui também o inventário do ambiente (linguagens do projeto, versões de node/npm/python/go/dotnet/terraform… instaladas e se as dependências foram instaladas). Só roda comandos de versão; nada é instalado."
         },
         "orquestrador.sync.repo": {
           "type": "string",
