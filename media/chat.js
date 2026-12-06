@@ -11,6 +11,7 @@
     logo:
       '<svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z"/><circle cx="12" cy="9.5" r="1.6" fill="currentColor"/><circle cx="7.8" cy="7" r="1.1"/><circle cx="16.2" cy="7" r="1.1"/><circle cx="7.8" cy="12" r="1.1"/><circle cx="16.2" cy="12" r="1.1"/><path d="M10.6 8.7 8.8 7.6M13.4 8.7l1.8-1.1M10.6 10.3l-1.8 1.1M13.4 10.3l1.8 1.1"/></svg>',
     clip: svg('<path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L10 4.2"/>'),
+    project: svg('<path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M5 8h6M5 10.5h4"/>'),
     fileCode: svg('<path d="M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5z"/><path d="M9 1.5v4h4"/><path d="m6.5 8.5-1.5 1.5 1.5 1.5M9.5 8.5l1.5 1.5-1.5 1.5"/>'),
     file: svg('<path d="M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5z"/><path d="M9 1.5v4h4"/>'),
     image: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.3"/><path d="m14.5 11-3.5-3.5-7 6"/>'),
@@ -19,6 +20,7 @@
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'),
     check: svg('<path d="m3 8.5 3 3 7-7"/>'),
     code: svg('<path d="m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5l3.5 3.5-3.5 3.5"/>'),
+    bolt: svg('<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>'),
     keyboard: svg('<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M4.5 9.5h7"/>'),
     terminal: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8 10.5h3.5"/>'),
     clock: svg('<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>'),
@@ -85,6 +87,7 @@
         <div class="input-bar">
           <button type="button" class="icon-btn" id="attach-btn" title="Anexar arquivos (imagens, PDF, txt, docx, csv…)">${ICON.clip}</button>
           <button type="button" class="icon-btn" id="editor-btn" title="Anexar arquivo ou seleção do editor">${ICON.fileCode}</button>
+          <button type="button" class="icon-btn" id="project-btn" title="Contexto do projeto: estrutura e arquivos principais do workspace (com prévia antes de enviar)">${ICON.project}</button>
           <span class="spacer"></span>
           <span class="kbd-hint">Enter envia · Shift+Enter quebra linha</span>
           <button type="submit" class="send-btn" id="send-btn" title="Enviar (Enter)">${ICON.send}</button>
@@ -145,6 +148,26 @@
     return e;
   };
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  /** "OmniRoute · combo · 1.234 tokens": quem respondeu e o uso, quando a API informa. */
+  const fmtInt = (n) => Number(n).toLocaleString('pt-BR');
+  function answerMeta(m) {
+    const u = m.usage || {};
+    const total = u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0);
+    const tools = m.tools || [];
+    if (!m.via && !total && !tools.length) return null;
+    const parts = [];
+    if (m.via) parts.push(m.via);
+    if (tools.length) parts.push(`${tools.length} consulta(s) ao projeto`);
+    if (total) parts.push(`${fmtInt(total)} tokens`);
+    const el = h('div', 'answer-meta', parts.join(' · '));
+    const tip = [];
+    if (m.via) tip.push(`Respondido por: ${m.via}`);
+    if (u.inputTokens !== undefined) tip.push(`Entrada: ${fmtInt(u.inputTokens)} tokens`);
+    if (u.outputTokens !== undefined) tip.push(`Saída: ${fmtInt(u.outputTokens)} tokens`);
+    if (tools.length) tip.push('Consultas ao projeto:', ...tools.map((t) => `• ${t}`));
+    el.title = tip.join('\n');
+    return el;
+  }
   const fmtElapsed = (ms) => {
     const s = Math.max(0, ms / 1000);
     if (s < 60) return `${Math.max(1, Math.round(s))} s`;
@@ -438,6 +461,8 @@
       md.innerHTML = m.html || ''; // gerado no host por markdown-it (html:false)
       body.appendChild(md);
       if ((m.files || []).length) body.appendChild(renderFiles(m));
+      const meta = answerMeta(m);
+      if (meta) body.appendChild(meta);
       const badges = slot.querySelector('.badges');
       badges.textContent = '';
       for (const s of m.specialists || []) {
@@ -464,9 +489,11 @@
         b.dataset.action = 'retry';
         eb.appendChild(b);
       }
-      if (/Agentes/.test(m.text)) {
-        const b = withIcon('button', 'btn small secondary', ICON.gear, 'Abrir Agentes');
+      if (/Provedores|Agentes/.test(m.text)) {
+        const prov = /Provedores/.test(m.text);
+        const b = withIcon('button', 'btn small secondary', ICON.gear, prov ? 'Abrir Provedores' : 'Abrir Agentes');
         b.dataset.action = 'open-agents';
+        b.dataset.section = prov ? 'providers' : 'agents';
         eb.appendChild(b);
       }
       card.appendChild(eb);
@@ -530,6 +557,14 @@
   function answerActions(m) {
     const actions = h('div', 'msg-actions');
     if (m.partial) actions.appendChild(h('span', 'tag', 'parcial'));
+    if (m.applicable && !m.partial) {
+      // Vibing: aplica os arquivos da resposta no projeto (o VS Code mostra a prévia antes de gravar).
+      const v = withIcon('button', 'btn small primary vibing', ICON.bolt, `Vibing · aplicar ${m.applicable > 1 ? `${m.applicable} arquivos` : '1 arquivo'}`);
+      v.dataset.action = 'apply-answer';
+      v.dataset.messageId = m.id;
+      v.title = 'Aplica no projeto os arquivos desta resposta. Antes de gravar, o VS Code mostra o diff de cada arquivo para você confirmar.';
+      actions.appendChild(v);
+    }
     const a1 = withIcon('button', 'link-btn', ICON.copy, 'Copiar resposta');
     a1.dataset.action = 'copy-answer';
     actions.appendChild(a1);
@@ -646,11 +681,12 @@
   function renderPending() {
     pendingEl.textContent = '';
     for (const c of contexts) {
-      const item = withIcon('div', 'pending-chip ctx', ICON.fileCode);
+      const isProject = c.kind === 'project';
+      const item = withIcon('div', 'pending-chip ctx', isProject ? ICON.project : ICON.fileCode);
       item.appendChild(h('span', 'chip-label', c.label));
-      item.appendChild(h('span', 'chip-extra', plural(c.lines, 'linha', 'linhas')));
+      item.appendChild(h('span', 'chip-extra', isProject ? `${Math.max(1, Math.round(c.text.length / 1024))} KB` : plural(c.lines, 'linha', 'linhas')));
       item.appendChild(removeBtn(() => (contexts = contexts.filter((x) => x.id !== c.id))));
-      item.title = 'Contexto do editor enviado com a próxima pergunta';
+      item.title = isProject ? 'Contexto do projeto enviado com a próxima pergunta' : 'Contexto do editor enviado com a próxima pergunta';
       pendingEl.appendChild(item);
     }
     for (const a of pending) {
@@ -688,18 +724,22 @@
   }
 
   let toastTimer;
+  let toastSection = 'agents';
   function toast(text, level, action) {
     $('toast-text').textContent = text;
     toastEl.className = level === 'warn' ? 'warn' : '';
     const act = $('toast-action');
     act.hidden = !action;
-    if (action === 'agents') act.textContent = 'Abrir Agentes';
+    if (action) {
+      toastSection = action;
+      act.textContent = action === 'providers' ? 'Abrir Provedores' : 'Abrir Agentes';
+    }
     toastEl.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toastEl.hidden = true), action ? 8000 : 4500);
   }
   $('toast-action').addEventListener('click', () => {
-    post({ type: 'openConfig', section: 'agents' });
+    post({ type: 'openConfig', section: toastSection });
     toastEl.hidden = true;
   });
 
@@ -863,6 +903,7 @@
   $('ph-config').addEventListener('click', () => post({ type: 'openConfig', section: 'agents' }));
   $('attach-btn').addEventListener('click', () => post({ type: 'pickFiles' }));
   $('editor-btn').addEventListener('click', () => post({ type: 'attachEditor' }));
+  $('project-btn').addEventListener('click', () => post({ type: 'projectContext' }));
   $('stop-btn').addEventListener('click', () => post({ type: 'stop' }));
   $('banner-close').addEventListener('click', () => (bannerEl.hidden = true));
   $('composer').addEventListener('submit', (e) => {
@@ -991,11 +1032,15 @@
       return;
     }
     if (action === 'open-agents') {
-      post({ type: 'openConfig', section: 'agents' });
+      post({ type: 'openConfig', section: b.dataset.section || 'agents' });
       return;
     }
     if (action === 'dismiss-ask') {
       b.closest('.ask').remove();
+      return;
+    }
+    if (action === 'apply-answer') {
+      post({ type: 'applyAnswer', messageId: b.dataset.messageId });
       return;
     }
     if (action === 'open-file' || action === 'save-file' || action === 'save-all-files') {
@@ -1112,6 +1157,12 @@
           updateSlotStatus(slot, 'running', m.start || Date.now());
         } else if (m.status === 'typing') {
           if (slot.dataset.status !== 'streaming') updateSlotStatus(slot, 'typing');
+        } else if (m.status === 'tool') {
+          // O agente está lendo o projeto: mostra o que ele consultou, sem mudar o estado do slot.
+          if (slot.dataset.status === 'streaming') updateSlotStatus(slot, 'running');
+          const label = slot.querySelector('.wait-label');
+          if (label) label.textContent = `Consultando o projeto: ${m.detail || ''}`;
+          slot.querySelectorAll('.md.partial').forEach((x) => x.remove());
         } else updateSlotStatus(slot, m.status);
         break;
       }

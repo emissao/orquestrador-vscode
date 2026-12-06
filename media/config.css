@@ -173,6 +173,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .add-card .ic svg { width: 22px; height: 22px; }
 
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; font-size: 0.76em; font-weight: 600; background: var(--hover); color: var(--muted); }
+.pill.server-online { color: var(--vscode-testing-iconPassed, #3fb950); background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 14%, transparent); }
+.pill.server-starting { color: var(--vscode-editorWarning-foreground, #d29922); }
+.pill.server-offline { color: var(--vscode-errorForeground, #f85149); }
 .pill.directline { color: var(--c0); background: color-mix(in srgb, var(--c0) 14%, transparent); }
 .pill.openai { color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent); }
 .pill.inuse { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
@@ -293,6 +296,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .stage-prompt summary:hover { color: var(--fg); }
 .stage-prompt textarea { margin-top: 6px; font-size: 0.86em; }
 .stage-prompt .hint { display: block; margin-top: 4px; }
+.stage-name { flex: 1; min-width: 0; font-weight: 600; background: transparent; border: 1px solid transparent; padding: 2px 6px; border-radius: 4px; }
+.stage-name:hover, .stage-name:focus { border-color: var(--border); background: var(--input-bg, transparent); }
+.var-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.var-chip { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.78em; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.var-chip:hover, .var-chip:focus-visible { color: var(--fg); border-color: var(--accent, var(--fg)); }
 .add-stage { align-items: center; justify-content: center; text-align: center; border-style: dashed; color: var(--muted); background: transparent; width: 170px; font: inherit; }
 .add-stage:hover { color: var(--accent); border-color: var(--accent); }
 .add-stage small { font-size: 0.78em; }
@@ -345,3 +353,40 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .path-row input { flex: 1; min-width: 0; }
 .profile-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
 .warn-text { color: var(--warn); font-weight: 600; }
+
+/* ---- provedores */
+.pill.openai-compatible { color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent); }
+.pill.anthropic { color: var(--c5); background: color-mix(in srgb, var(--c5) 14%, transparent); }
+.pill.ollama { color: var(--c2); background: color-mix(in srgb, var(--c2) 14%, transparent); }
+button.pill.link { border: none; cursor: pointer; font-family: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.pill.link:hover { text-decoration: underline; }
+.prov-icon {
+  width: 42px; height: 42px; flex: none; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent);
+}
+.prov-icon.directline { color: var(--c0); background: color-mix(in srgb, var(--c0) 14%, transparent); }
+.prov-icon.anthropic { color: var(--c5); background: color-mix(in srgb, var(--c5) 14%, transparent); }
+.prov-icon.ollama { color: var(--c2); background: color-mix(in srgb, var(--c2) 14%, transparent); }
+.prov-icon svg { width: 20px; height: 20px; }
+.card .card-sub { margin: -4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiles.four .tile:disabled { opacity: 0.4; cursor: not-allowed; }
+.chip-btn.on { border-color: var(--accent); color: var(--accent); }
+.input-row { display: flex; gap: 6px; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row .btn { flex: none; }
+.hint.err { color: var(--danger); }
+.model-list { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 8px; border-radius: 8px; background: var(--surface-2); }
+.model-list .label { width: 100%; font-size: 0.8em; }
+.model-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: 0.78em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-chip:hover { border-color: var(--accent); color: var(--accent); }
+.model-chip.combo { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); }
+.model-chip .tag { font-family: inherit; font-size: 0.85em; padding: 0 5px; border-radius: 6px; color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.fallbacks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.fallback-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.fallback-row .fb-n { font-size: 0.8em; color: var(--muted); text-align: center; }
+.fallback-row select, .fallback-row input { min-width: 0; }
+.fallbacks .btn { align-self: flex-start; }

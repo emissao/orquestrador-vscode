@@ -51,6 +51,9 @@ function start(options = {}) {
           return json(400, { error: { message: 'bad json' } });
         }
         state.bodies.push(body);
+        // Modelo "falha-429", "falha-503"…: responde esse status (testes de alternativa).
+        const forced = /^falha-(\d{3})$/.exec(body.model || '');
+        if (forced) return json(Number(forced[1]), { error: { message: `falha simulada ${forced[1]}` } });
         if (body.model && !opts.models.includes(body.model)) return json(404, { error: { message: `The model '${body.model}' does not exist` } });
         const last = body.messages[body.messages.length - 1];
         const lastText = typeof last.content === 'string' ? last.content : last.content.map((p) => p.text || '').join(' ');

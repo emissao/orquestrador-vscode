@@ -2,6 +2,15 @@
 
 Converse com seus agentes de IA **sem sair do VS Code**: o Orquestrador do **Copilot Studio** e modelos como **OpenAI**, **Azure OpenAI** ou **Ollama**. Pergunte para um agente só, para vários ao mesmo tempo, ou monte um **fluxo** em que um agente revisa o trabalho do outro. Quando a resposta trouxer código, a extensão pode **digitar o código no seu arquivo** — depois que você disser "sim".
 
+## A ideia, em 30 segundos
+
+- Um **provedor** é *onde* a IA roda: o Copilot Studio, a OpenAI, o Ollama no seu PC ou o **OmniRoute**.
+- Um **agente** é *quem* responde: um nome, um provedor, um modelo e o jeito de falar (instruções).
+- Você pergunta no chat. Um agente responde, ou vários ao mesmo tempo, ou um **fluxo** em que um revisa o outro.
+- Se a resposta trouxer arquivos, o botão **⚡ Vibing** aplica no seu projeto — o VS Code mostra antes o que vai mudar e você confirma.
+
+Nada de chave em arquivo: as chaves ficam no cofre do sistema.
+
 ---
 
 ## O que você precisa antes de começar
@@ -17,7 +26,7 @@ Converse com seus agentes de IA **sem sair do VS Code**: o Orquestrador do **Cop
 ## Passo 1 — Baixar a extensão
 
 1. Abra a página de versões: **[Releases → última versão](../../releases/latest)**
-2. Na parte **Assets**, clique no arquivo que termina em **`.vsix`** (ex.: `orquestrador-copilot-2.1.0.vsix`).
+2. Na parte **Assets**, clique no arquivo que termina em **`.vsix`** (ex.: `orquestrador-copilot-3.0.0.vsix`).
 3. O arquivo vai para a sua pasta **Downloads**. Não precisa abrir nem descompactar.
 
 ## Passo 2 — Instalar no VS Code
@@ -67,6 +76,19 @@ O segredo é como uma senha que deixa a extensão conversar com o seu agente.
 5. Clique em **Testar**.
 
 Opcional: em **Instruções do sistema** você pode escrever como o agente deve se comportar, por exemplo *"Você é especialista em Terraform. Responda em português."*
+</details>
+
+<details>
+<summary><b>Usa o OmniRoute?</b> (clique para abrir)</summary>
+
+O Orquestrador **não substitui nem para** o OmniRoute: ele só conversa com a API dele, como qualquer outro programa.
+
+1. Deixe o OmniRoute rodando como você já faz (porta `20128`).
+2. Na aba **Provedores** já existe um provedor **OmniRoute** (`http://localhost:20128/v1`). Clique nele e cole a chave do OmniRoute.
+3. Na aba **Agentes**, crie um agente, escolha o provedor **OmniRoute** e clique em **Buscar modelos**: os seus combos aparecem primeiro. Escolha um.
+4. Clique em **Testar**.
+
+A bolinha **● IA** na barra de baixo do VS Code mostra se o OmniRoute está no ar. Fechar o VS Code **não** derruba o OmniRoute.
 </details>
 
 ## Passo 5 — Fazer a primeira pergunta
@@ -120,6 +142,15 @@ Um fluxo é uma "receita" que você monta uma vez e reutiliza. Exemplo: *o Orque
 Depois de cada resposta com código, a extensão também pergunta **"Quer que eu digite o código?"** — é só responder **Sim** ou **Não**.
 
 ---
+
+## Passo 9 — Deixar o agente ler o projeto e aplicar mudanças (opcional)
+
+1. Em **Agentes**, abra o agente e marque **Pode ler o projeto**. (Só para agentes de API; o Copilot Studio não usa.)
+2. Abra a pasta do seu projeto no VS Code e pergunte, por exemplo: *"Revise o main.tf e corrija o TLS"*.
+3. O agente lista, lê e busca arquivos sozinho (só leitura — arquivos como `.env` nunca são lidos). Você vê no chat o que ele está consultando.
+4. Se a resposta trouxer arquivos, clique em **⚡ Vibing · aplicar**. O VS Code mostra o diff de cada arquivo: desmarque o que não quiser e clique em **Aplicar**. Errou? `Ctrl+Z`.
+
+> O modelo não aceita ferramentas? Tudo bem: o agente responde normalmente, só não lê o projeto.
 
 ## Coisas úteis no dia a dia
 

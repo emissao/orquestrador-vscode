@@ -5,10 +5,11 @@
  * Regra de ouro: nenhuma mensagem de erro daqui inclui valores do arquivo (só nomes de campo,
  * posição e nomes de agente), porque o arquivo pode conter chaves de API.
  */
-import type { AgentConfig, Flow, Selection } from './agents';
+import { AgentConfig, convertLegacyAgents, Flow, LegacyAgentConfig, normalizeAgentExtras, normalizeStages, ProviderConfig, Selection } from './agents';
+import { normalizeProvider } from './providers/config';
 
 export const PROFILE_FORMAT = 'orquestrador-profile';
-export const PROFILE_VERSION = 1;
+export const PROFILE_VERSION = 2;
 export const PROFILE_FILE = 'profile.json';
 export const README_FILE = 'LEIA-ME.md';
 
@@ -22,6 +23,12 @@ export const SETTINGS_TYPES = {
   chainPrompt: 'string',
   typingAnimation: 'boolean',
   configPort: 'number',
+  projectContextMaxKB: 'number',
+  serverStartCommand: 'string',
+  serverCwd: 'string',
+  serverHealthUrl: 'string',
+  serverStartTimeoutSeconds: 'number',
+  serverStatusBar: 'boolean',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];
@@ -31,13 +38,16 @@ export interface ProfileData {
   version: number;
   updatedAt: string;
   settings: Partial<Record<SettingKey, string | number | boolean>>;
+  providers: ProviderConfig[];
   agents: AgentConfig[];
   flows: Flow[];
   selection: Selection;
   /** true = as chaves vão em `secrets`, legíveis no arquivo. */
   includeSecrets: boolean;
-  /** id do agente -> chave. Só existe com includeSecrets. */
+  /** id do provedor -> chave. Só existe com includeSecrets. */
   secrets?: Record<string, string>;
+  /** Versão original do arquivo, quando foi migrado ao ler (não é gravado). */
+  migratedFrom?: number;
 }
 
 export class ProfileError extends Error {
@@ -64,14 +74,24 @@ export function parseProfile(text: string): ProfileData {
   if (raw.version > PROFILE_VERSION) {
     throw new ProfileError(`profile.json é da versão ${raw.version} do formato; esta extensão entende até a ${PROFILE_VERSION}. Atualize a extensão.`);
   }
-  return validate(migrate(raw));
+  const data = validate(migrate(raw));
+  return raw.version < PROFILE_VERSION ? { ...data, migratedFrom: raw.version } : data;
 }
 
 /** Migrações de formato: cada passo leva da versão N para N+1. */
 function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   let cur = raw;
-  // (sem migrações ainda: a versão 1 é a primeira)
-  // if (cur.version === 1) cur = { ...cur, version: 2, ... };
+  if (cur.version === 1) {
+    // v1 → v2: cada agente (com URL e autenticação próprias) vira provedor p-<id> + agente.
+    if (!Array.isArray(cur.agents)) throw new ProfileError('profile.json: "agents" precisa ser uma lista.');
+    const legacy = cur.agents.map((a, i) => {
+      if (!isObj(a)) throw new ProfileError(`profile.json: agente ${i + 1} precisa ser um objeto.`);
+      return validateLegacyAgent(a, `agente ${i + 1}`);
+    });
+    const { providers, agents } = convertLegacyAgents(legacy);
+    const secrets = isObj(cur.secrets) ? Object.fromEntries(Object.entries(cur.secrets).map(([id, v]) => [`p-${id}`, v])) : cur.secrets;
+    cur = { ...cur, version: 2, providers, agents, ...(secrets !== undefined ? { secrets } : {}) };
+  }
   return cur;
 }
 
@@ -90,6 +110,25 @@ function validate(raw: Record<string, unknown>): ProfileData {
     }
   }
 
+  // providers
+  if (!Array.isArray(raw.providers)) throw new ProfileError('profile.json: "providers" precisa ser uma lista.');
+  const providers: ProviderConfig[] = [];
+  raw.providers.forEach((p, i) => {
+    const where = `provedor ${i + 1}`;
+    if (!isObj(p)) throw new ProfileError(`profile.json: ${where} precisa ser um objeto.`);
+    const id = str(p.id);
+    if (!id) throw new ProfileError(`profile.json: ${where} sem "id".`);
+    let prov: ProviderConfig;
+    try {
+      prov = normalizeProvider(p as Partial<ProviderConfig>, id, where);
+    } catch (e) {
+      throw new ProfileError(`profile.json: ${(e as Error).message}`);
+    }
+    if (providers.some((x) => x.id === id)) throw new ProfileError(`profile.json: id repetido no provedor "${prov.name}".`);
+    if (providers.some((x) => x.name.toLowerCase() === prov.name.toLowerCase())) throw new ProfileError(`profile.json: nome de provedor repetido ("${prov.name}").`);
+    providers.push(prov);
+  });
+
   // agents
   if (!Array.isArray(raw.agents)) throw new ProfileError('profile.json: "agents" precisa ser uma lista.');
   const agents: AgentConfig[] = [];
@@ -98,7 +137,7 @@ function validate(raw: Record<string, unknown>): ProfileData {
   raw.agents.forEach((a, i) => {
     const where = `agente ${i + 1}`;
     if (!isObj(a)) throw new ProfileError(`profile.json: ${where} precisa ser um objeto.`);
-    const agent = validateAgent(a, where);
+    const agent = validateAgent(a, where, providers);
     if (ids.has(agent.id)) throw new ProfileError(`profile.json: id repetido no agente "${agent.name}".`);
     if (names.has(agent.name.toLowerCase())) throw new ProfileError(`profile.json: nome de agente repetido ("${agent.name}").`);
     ids.add(agent.id);
@@ -128,11 +167,18 @@ function validate(raw: Record<string, unknown>): ProfileData {
         for (const aid of st.agentIds) {
           if (typeof aid !== 'string' || !ids.has(aid)) throw new ProfileError(`profile.json: a etapa ${k + 1} do fluxo "${name}" cita um agente que não existe.`);
         }
+        if (st.name !== undefined && typeof st.name !== 'string') throw new ProfileError(`profile.json: "name" da etapa ${k + 1} do fluxo "${name}" precisa ser texto.`);
         const prompt = typeof st.prompt === 'string' && st.prompt.trim() ? st.prompt.trim() : undefined;
-        return { agentIds: [...new Set(st.agentIds as string[])], ...(prompt ? { prompt } : {}) };
+        return { ...(st.name ? { name: st.name as string } : {}), agentIds: [...new Set(st.agentIds as string[])], ...(prompt ? { prompt } : {}) };
       });
+      let named;
+      try {
+        named = normalizeStages(stages);
+      } catch (e) {
+        throw new ProfileError(`profile.json: fluxo "${name}": ${(e as Error).message}`);
+      }
       const description = typeof f.description === 'string' && f.description.trim() ? f.description.trim() : undefined;
-      flows.push({ id, name, ...(description ? { description } : {}), stages });
+      flows.push({ id, name, ...(description ? { description } : {}), stages: named });
     });
   }
 
@@ -151,12 +197,12 @@ function validate(raw: Record<string, unknown>): ProfileData {
   const includeSecrets = raw.includeSecrets === true;
   let secrets: Record<string, string> | undefined;
   if (includeSecrets && raw.secrets !== undefined) {
-    if (!isObj(raw.secrets)) throw new ProfileError('profile.json: "secrets" precisa ser um objeto { "id do agente": "chave" }.');
+    if (!isObj(raw.secrets)) throw new ProfileError('profile.json: "secrets" precisa ser um objeto { "id do provedor": "chave" }.');
     secrets = {};
     for (const [id, v] of Object.entries(raw.secrets)) {
-      const agent = agents.find((a) => a.id === id);
-      if (!agent) continue; // chave de agente que não existe mais: ignora
-      if (typeof v !== 'string' || validateSecret(v)) throw new ProfileError(`profile.json: a chave do agente "${agent.name}" é inválida.`);
+      const prov = providers.find((p) => p.id === id);
+      if (!prov) continue; // chave de provedor que não existe mais: ignora
+      if (typeof v !== 'string' || validateSecret(v)) throw new ProfileError(`profile.json: a chave do provedor "${prov.name}" é inválida.`);
       secrets[id] = v.trim();
     }
   }
@@ -166,6 +212,7 @@ function validate(raw: Record<string, unknown>): ProfileData {
     version: PROFILE_VERSION,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
     settings,
+    providers,
     agents,
     flows,
     selection,
@@ -174,7 +221,27 @@ function validate(raw: Record<string, unknown>): ProfileData {
   };
 }
 
-function validateAgent(a: Record<string, unknown>, where: string): AgentConfig {
+function validateAgent(a: Record<string, unknown>, where: string, providers: ProviderConfig[]): AgentConfig {
+  const id = str(a.id);
+  const name = str(a.name).trim();
+  if (!id) throw new ProfileError(`profile.json: ${where} sem "id".`);
+  if (!name) throw new ProfileError(`profile.json: ${where} sem "name".`);
+  const prov = providers.find((p) => p.id === a.providerId);
+  if (!prov) throw new ProfileError(`profile.json: o agente "${name}" cita um provedor ("providerId") que não existe.`);
+  const color = typeof a.color === 'number' && Number.isInteger(a.color) && a.color >= 0 ? a.color % 8 : 0;
+  const model = prov.kind !== 'directline' ? str(a.model).trim() : '';
+  const systemPrompt = prov.kind !== 'directline' ? str(a.systemPrompt).trim() : '';
+  let extras: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'>;
+  try {
+    extras = normalizeAgentExtras(a, { providerId: prov.id, model: model || undefined, kind: prov.kind }, providers);
+  } catch (e) {
+    throw new ProfileError(`profile.json: agente "${name}": ${(e as Error).message}`);
+  }
+  return { id, name, color, providerId: prov.id, ...(model ? { model } : {}), ...(systemPrompt ? { systemPrompt } : {}), ...extras };
+}
+
+/** Agente no formato v1 (só para migrar). */
+function validateLegacyAgent(a: Record<string, unknown>, where: string): LegacyAgentConfig {
   const id = str(a.id);
   const name = str(a.name).trim();
   if (!id) throw new ProfileError(`profile.json: ${where} sem "id".`);
@@ -225,6 +292,7 @@ export function serializeProfile(p: ProfileData): string {
     version: PROFILE_VERSION,
     updatedAt: p.updatedAt,
     settings: p.settings,
+    providers: p.providers,
     agents: p.agents,
     flows: p.flows,
     selection: p.selection,
@@ -273,7 +341,7 @@ export function profileReadme(): string {
   return `# Profile do Orquestrador
 
 Esta pasta guarda toda a configuração da extensão **Orquestrador** (VS Code):
-agentes, fluxos, seleção atual e preferências.
+provedores de IA, agentes, fluxos, seleção atual e preferências.
 
 ## Levar para outro computador
 
@@ -294,11 +362,12 @@ Se o arquivo ficar inválido, a extensão avisa e não grava nada até ele ser c
 | \`version\` | Versão do formato (hoje ${PROFILE_VERSION}). Versões antigas são migradas ao carregar. |
 | \`updatedAt\` | Data/hora da última gravação (ISO 8601). |
 | \`settings\` | Preferências: \`endpoint\`, \`userId\`, \`timeoutSeconds\`, \`idleSeconds\`, \`discardGreeting\`, \`chainPrompt\`, \`typingAnimation\`, \`configPort\`. |
-| \`agents\` | Lista de agentes. Comuns: \`id\`, \`name\`, \`kind\` (\`"directline"\` ou \`"openai"\`), \`color\` (0–7), \`endpoint\`. Direct Line: \`userId\`, \`discardGreeting\`. OpenAI: \`model\`, \`auth\` (\`"bearer"\`, \`"api-key"\`, \`"none"\`), \`systemPrompt\`, \`stream\`. |
-| \`flows\` | Fluxos: \`id\`, \`name\`, \`description\`, \`stages\` (cada etapa: \`agentIds\` e \`prompt\` opcional). |
+| \`providers\` | Provedores de IA (onde conectar): \`id\`, \`name\`, \`kind\` (\`"openai-compatible"\`, \`"ollama"\`, \`"anthropic"\` ou \`"directline"\`), \`baseUrl\`. Opcionais: \`auth\` (\`"bearer"\`, \`"api-key"\`, \`"none"\`), \`defaultModel\`, \`headers\` (sem chaves), \`stream\`. Direct Line: \`userId\`, \`discardGreeting\`. |
+| \`agents\` | Agentes: \`id\`, \`name\`, \`color\` (0–7), \`providerId\` e, fora do Direct Line, \`model\` (vazio = padrão do provedor), \`systemPrompt\`, \`temperature\` (0–2) e \`maxTokens\`. \`fallbacks\`: até 3 alternativas \`{ "providerId", "model" }\`, usadas em ordem se o principal falhar por tempo, rede, 429 ou 5xx. \`tools\`: \`true\` deixa o agente ler o projeto (listar, ler e buscar arquivos, só leitura). |
+| \`flows\` | Fluxos: \`id\`, \`name\`, \`description\`, \`stages\` (cada etapa: \`name\` único, \`agentIds\` e \`prompt\` opcional com \`{{input}}\`, \`{{previous.output}}\`, \`{{steps.NOME.output}}\`). |
 | \`selection\` | O que está selecionado no chat: \`ids\`, \`mode\` (\`"parallel"\` ou \`"chain"\`), \`flowId\`. |
 | \`includeSecrets\` | \`false\` (padrão): as chaves ficam só no cofre do sistema de cada computador. |
-| \`secrets\` | Só com \`includeSecrets: true\`: \`{ "id do agente": "chave" }\`. |
+| \`secrets\` | Só com \`includeSecrets: true\`: \`{ "id do provedor": "chave" }\`. |
 
 ## Segurança
 

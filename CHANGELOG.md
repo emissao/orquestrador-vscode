@@ -1,5 +1,45 @@
 # Changelog
 
+## 3.0.0 — 5 de dezembro de 2026
+
+### Novidades
+- **Provedores de IA**: nova aba **Provedores** nas configurações. Um provedor é onde o modelo roda (URL, tipo e chave); vários agentes podem usar o mesmo provedor com modelos e instruções diferentes.
+- Tipos de provedor: **OpenAI-compatible** (OpenAI, Azure OpenAI, OmniRoute, OpenRouter, Groq, DeepSeek, Moonshot, Gemini, LM Studio…), **Anthropic**, **Ollama** e **Copilot Studio** (Direct Line, que continua funcionando como antes).
+- **Modelo por agente**: o agente escolhe o provedor e o modelo, com a lista vinda do próprio provedor (`/models`; no OmniRoute aparecem os combos). Modelo vazio usa o padrão do provedor.
+- Atalhos de URL para os provedores mais comuns, sem nenhum modelo fixo no código.
+- Cabeçalhos extras por provedor (ex.: `HTTP-Referer` do OpenRouter). Cabeçalhos de autenticação são recusados: a chave fica sempre no cofre.
+- As APIs que informam uso de tokens passam a devolvê-lo (base para mostrar tokens por resposta).
+- **Contexto do projeto**: botão no chat (e comando *Orquestrador: Enviar contexto do projeto ao chat*) que monta um retrato do workspace (estrutura de pastas e os arquivos principais, README e configs primeiro) e anexa à próxima pergunta. Antes de enviar mostra o resumo e permite **Ver prévia** do texto exato.
+  - Respeita o `.gitignore` (via git; sem git, ignora pastas de dependência e build).
+  - Nunca lê arquivos de segredo (`.env`, chaves e certificados, `*.tfstate`, `terraform.tfvars`, `local.settings.json`, `.npmrc`…): eles aparecem só pelo nome. Valores com cara de credencial nos outros arquivos viram `[oculto]`.
+  - Binários e arquivos gerados (lockfiles, `.min.js`, `.map`) ficam só na árvore. O tamanho é limitado por `orquestrador.projectContextMaxKB` (padrão 400 KB).
+- **Agente que lê o projeto** (opcional, por agente: *Pode ler o projeto*): agentes de API ganham três ferramentas **só de leitura**: listar, ler e buscar arquivos da pasta aberta no VS Code. O agente decide o que consultar (até 8 rodadas por pergunta) e o chat mostra o que ele está lendo e, abaixo da resposta, quantas consultas fez.
+  - Mesmas proteções do contexto do projeto: respeita o `.gitignore`, nunca lê arquivos de segredo, mascara valores com cara de credencial e não sai da pasta do projeto (nem por `..` nem por link simbólico).
+  - Funciona com OpenAI-compatible (incl. OmniRoute e Ollama) e Anthropic. Se o modelo não aceitar ferramentas, o agente responde normalmente, sem ler, e o log registra.
+  - Desligado por padrão: agentes existentes continuam exatamente como antes.
+- **Botão Vibing (aplicar no projeto)**: quando a resposta traz arquivos, aparece **⚡ Vibing · aplicar N arquivos**. Um clique abre a prévia de alterações do próprio VS Code, com o diff de cada arquivo e caixas para escolher o que entra. Confirmando, os arquivos são gravados; Ctrl+Z desfaz.
+  - Entende o caminho no rótulo do bloco (```` ```ts src/app.ts ````), na linha antes dele (`` `src/app.ts` ``, `### main.tf`, `Arquivo: main.tf`) ou num comentário na 1ª linha (`// arquivo: src/app.ts`). Blocos `diff` são aplicados como patch, mesmo que o arquivo tenha mudado um pouco. Arquivos enviados pelo Copilot Studio também entram.
+  - Proteções: nada fora da pasta do projeto, nunca em arquivos de segredo, `.git` ou `node_modules`; trechos com código omitido (`// ...`) não substituem o arquivo (use **Digitar** para eles).
+
+- **Parâmetros por agente**: temperatura e máximo de tokens, além das instruções do sistema.
+- **Alternativas (fallback)**: até 3 provedor + modelo por agente, usados em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa. O chat avisa quando quem respondeu foi uma alternativa, e o log registra cada troca.
+- Abaixo de cada resposta de API aparece quem respondeu (provedor · modelo) e os tokens usados, quando a API informa.
+- **Servidor de IA**: em Preferências, o comando que sobe o seu servidor local (padrão: `omniroute serve --no-open --no-tray --port 20128`) e o botão **Iniciar no terminal**, que roda o comando num terminal do VS Code. Também pelo comando *Orquestrador: Iniciar servidor de IA no terminal*. Pela página no navegador, o VS Code pede confirmação antes.
+- **Etapas com nome nos fluxos**: cada etapa tem um nome (padrão `etapa1`, `etapa2`…) e a instrução pode ler a resposta de qualquer etapa anterior com `{{steps.NOME.output}}`. Outras variáveis: `{{input}}` (pergunta), `{{previous.output}}` (resposta anterior), `{{previous.agents}}` e `{{steps.NOME.agents}}`. Os antigos `{pergunta}`, `{agente}` e `{resposta}` continuam valendo. No editor de fluxos, as variáveis disponíveis aparecem como botões que inserem o texto.
+- Ao salvar, o fluxo é conferido: nome de etapa repetido, variável desconhecida ou referência a uma etapa que ainda não rodou são recusados com a etapa indicada.
+- Novo canal de saída **Orquestrador · Fluxos**: registra cada execução (etapa, agente, provedor, modelo, tempo, tokens, alternativa usada), sem nenhum texto da pergunta ou das respostas.
+- O `profile.json` ganha validação no editor (JSON Schema): autocompletar e avisos ao editar à mão.
+- **Servidor de IA gerenciado** (OmniRoute ou outro):
+  - Indicador na barra de status: **● IA** online / **○ IA** offline (verifica a cada 30 s pela URL de saúde, padrão `http://localhost:20128/api/monitoring/health`). Clique para iniciar ou parar.
+  - **Iniciar** não abre uma segunda instância: se o servidor já responde, nada é executado. Depois de rodar o comando, espera ficar online (até `orquestrador.serverStartTimeoutSeconds`, padrão 60 s).
+  - O Orquestrador é só cliente da API do servidor (ex.: OmniRoute em `localhost:20128/v1`): não ocupa a porta e fechar o VS Code nunca derruba o servidor. **Parar** (botão em Preferências) só existe para a instância que ele mesmo iniciou.
+  - Na primeira ativação da 3.0 é cadastrado o provedor **OmniRoute** (`http://localhost:20128/v1`), sem modelo fixo: escolha o combo em Agentes. Apagado, ele não volta.
+
+### Mudanças
+- As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.
+- `profile.json` passa para a versão 2 do formato (com `providers`). Profiles da 2.1 são migrados ao carregar e regravados no formato novo.
+- Remover um agente não apaga mais a chave (ela é do provedor). Um provedor em uso por agentes não pode ser removido.
+
 ## 2.1.0 — 2026-12-05
 
 ### Novidades

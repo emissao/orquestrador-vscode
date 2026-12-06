@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Profile do Orquestrador",
+  "description": "Configuração portátil do Orquestrador: provedores, agentes, fluxos e preferências. As chaves de API ficam fora deste arquivo, a menos que \"includeSecrets\" seja true.",
+  "type": "object",
+  "required": ["format", "version"],
+  "properties": {
+    "format": { "const": "orquestrador-profile" },
+    "version": { "type": "integer", "enum": [1, 2], "description": "Versão do formato. Arquivos v1 são migrados para v2 ao abrir." },
+    "updatedAt": { "type": "string", "description": "Data da última gravação (ISO 8601)." },
+    "includeSecrets": { "type": "boolean", "default": false, "description": "true = as chaves ficam legíveis em \"secrets\". Evite em pastas sincronizadas." },
+    "secrets": {
+      "type": "object",
+      "description": "Id do provedor -> chave. Só é lido com includeSecrets = true.",
+      "additionalProperties": { "type": "string" }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": { "type": "string" },
+        "userId": { "type": "string" },
+        "timeoutSeconds": { "type": "number", "minimum": 1 },
+        "idleSeconds": { "type": "number", "minimum": 1 },
+        "discardGreeting": { "type": "boolean" },
+        "chainPrompt": { "type": "string", "description": "Instrução padrão entre etapas. Variáveis: {{input}}, {{previous.output}}, {{previous.agents}}." },
+        "typingAnimation": { "type": "boolean" },
+        "configPort": { "type": "number" },
+        "projectContextMaxKB": { "type": "number", "minimum": 1 },
+        "serverStartCommand": { "type": "string" },
+        "serverCwd": { "type": "string" },
+        "serverHealthUrl": { "type": "string" },
+        "serverStartTimeoutSeconds": { "type": "number", "minimum": 5 },
+        "serverStatusBar": { "type": "boolean" }
+      }
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "baseUrl"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "enum": ["openai-compatible", "ollama", "anthropic", "directline"] },
+          "baseUrl": { "type": "string", "description": "https://… (http só para localhost). Sem usuário/senha na URL." },
+          "auth": { "enum": ["bearer", "api-key", "none"] },
+          "defaultModel": { "type": "string" },
+          "headers": {
+            "type": "object",
+            "description": "Cabeçalhos extras. Não coloque chaves aqui (Authorization, api-key, x-api-key, cookie são recusados).",
+            "additionalProperties": { "type": "string" }
+          },
+          "stream": { "type": "boolean" },
+          "userId": { "type": "string" },
+          "discardGreeting": { "type": "boolean" }
+        }
+      }
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "providerId"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "color": { "type": "string" },
+          "providerId": { "type": "string" },
+          "model": { "type": "string" },
+          "systemPrompt": { "type": "string" },
+          "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+          "maxTokens": { "type": "integer", "minimum": 1 },
+          "tools": { "type": "boolean", "description": "Pode ler o projeto (listar, ler e buscar arquivos, só leitura). Só APIs de modelo; o modelo precisa aceitar ferramentas." },
+          "fallbacks": {
+            "type": "array",
+            "maxItems": 3,
+            "description": "Alternativas tentadas em ordem se o principal falhar (tempo esgotado, rede, 429, 5xx).",
+            "items": {
+              "type": "object",
+              "required": ["providerId"],
+              "properties": { "providerId": { "type": "string" }, "model": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "flows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "stages"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "stages": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["agentIds"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 32,
+                  "description": "Nome único da etapa (vira slug). Outras etapas leem a resposta com {{steps.NOME.output}}. Vazio = etapaN."
+                },
+                "agentIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+                "prompt": {
+                  "type": "string",
+                  "description": "Instrução da etapa. Variáveis: {{input}}, {{previous.output}}, {{previous.agents}}, {{steps.NOME.output}}, {{steps.NOME.agents}} (só etapas anteriores)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "properties": {
+        "ids": { "type": "array", "items": { "type": "string" } },
+        "mode": { "enum": ["parallel", "chain"] },
+        "flowId": { "type": "string" }
+      }
+    }
+  }
+}

@@ -20,7 +20,7 @@ const extension = {
 
 /** Módulos sem dependência do vscode, compilados isolados para os testes (não vão no .vsix). */
 const testLibs = {
-  entryPoints: ['src/directline.ts', 'src/markdown.ts', 'src/openaiClient.ts', 'src/agents.ts', 'src/configServer.ts', 'src/chatViewProvider.ts', 'src/profile.ts', 'src/profileManager.ts'],
+  entryPoints: ['src/directline.ts', 'src/markdown.ts', 'src/openaiClient.ts', 'src/agents.ts', 'src/configServer.ts', 'src/chatViewProvider.ts', 'src/profile.ts', 'src/profileManager.ts', 'src/providers/config.ts', 'src/providers/session.ts', 'src/providers/openaiCompatible.ts', 'src/providers/ollama.ts', 'src/providers/anthropic.ts', 'src/providers/directlineProvider.ts', 'src/projectContext.ts', 'src/providers/fallback.ts', 'src/flowTemplate.ts', 'src/serverManager.ts', 'src/workspaceTools.ts', 'src/applyPlan.ts'],
   external: ['vscode'],
   bundle: true,
   format: 'cjs',

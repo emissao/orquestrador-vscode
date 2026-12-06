@@ -42,10 +42,20 @@ Comandos que o Copilot Studio falso entende na mensagem: `[lento]` (3 s), `[401]
 src/
   extension.ts         ativação, comandos, migração da 1.0
   chatViewProvider.ts  controlador: chat (view lateral e aba), execução por etapas, RPC da configuração
-  agents.ts            cadastro de agentes/fluxos/seleção (globalState) + segredos (SecretStorage)
+  agents.ts            cadastro de provedores/agentes/fluxos/seleção (globalState) + chaves por provedor (SecretStorage) + migrações
   directline.ts        cliente Direct Line v3 (sem dependência do vscode)
-  openaiClient.ts      cliente Chat Completions com streaming (sem dependência do vscode)
+  providers/           adapters de IA atrás do contrato AIProvider (sem dependência do vscode)
+    types.ts             contrato: listModels, chat (streaming + uso de tokens), testConnection
+    http.ts              autenticação, erros, timeout, SSE e anexos comuns
+    openaiCompatible.ts  OpenAI, OmniRoute, OpenRouter, Groq, Gemini, LM Studio…
+    ollama.ts            Ollama (/api/tags + /v1)
+    anthropic.ts         API Messages da Anthropic
+    directlineProvider.ts  Copilot Studio (reaproveita directline.ts)
+    session.ts           ChatSession: histórico, prompt de sistema e modelo do agente
+    config.ts            ProviderConfig, validação e fábrica dos adapters
+  openaiClient.ts      fachada antiga (ChatSession + OpenAI-compatible), mantida para compatibilidade
   configServer.ts      servidor local do app de configuração (127.0.0.1 + token)
+  projectContext.ts    retrato do workspace (git ls-files, filtros de segredo/binário, mascaramento)
   markdown.ts          markdown-it (html:false) + highlight.js + extração de especialistas
   typer.ts             digitação assistida no editor/terminal
 media/
@@ -55,6 +65,7 @@ test/
   *.test.js                node:test
   mock-directline.js       Copilot Studio falso
   mock-openai.js           API OpenAI falsa
+  providers.test.js        adapters com fetch simulado (sem rede)
   fake-vscode.js           API vscode mínima para testar o host fora do VS Code
 ```
 
@@ -78,5 +89,4 @@ Toda pergunta vira um **plano de etapas**: um agente = 1 etapa com 1 agente; lad
 
 - Histórico de conversas salvas e busca.
 - Condições nos fluxos (ex.: só chamar o revisor de segurança se a resposta tiver código).
-- Tokens/custo por resposta para agentes HTTP.
 - Assinatura via WebSocket do Direct Line no lugar do polling.

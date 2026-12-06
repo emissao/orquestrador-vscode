@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -29,6 +29,12 @@
   "main": "./dist/extension.js",
   "activationEvents": [],
   "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": "**/.orquestrador/profile.json",
+        "url": "./schemas/profile.schema.json"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -98,13 +104,13 @@
       },
       {
         "command": "orquestrador.setSecret",
-        "title": "Definir segredo/chave de um agente",
+        "title": "Definir a chave de um provedor",
         "category": "Orquestrador",
         "icon": "$(key)"
       },
       {
         "command": "orquestrador.clearSecret",
-        "title": "Apagar segredo/chave de um agente",
+        "title": "Apagar a chave de um provedor",
         "category": "Orquestrador"
       },
       {
@@ -112,6 +118,24 @@
         "title": "Anexar arquivo/seleção do editor ao chat",
         "category": "Orquestrador",
         "icon": "$(file-symlink-file)"
+      },
+      {
+        "command": "orquestrador.startServer",
+        "title": "Iniciar servidor de IA no terminal",
+        "category": "Orquestrador",
+        "icon": "$(play)"
+      },
+      {
+        "command": "orquestrador.stopServer",
+        "title": "Parar o servidor de IA (iniciado pelo Orquestrador)",
+        "category": "Orquestrador",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "orquestrador.projectContext",
+        "title": "Enviar contexto do projeto ao chat",
+        "category": "Orquestrador",
+        "icon": "$(folder-library)"
       },
       {
         "command": "orquestrador.showLog",
@@ -204,8 +228,8 @@
         "orquestrador.chainPrompt": {
           "type": "string",
           "editPresentation": "multilineText",
-          "default": "Pergunta original do usuário:\n{pergunta}\n\nResposta do agente {agente}:\n{resposta}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.",
-          "description": "Modo \"Em sequência\": texto enviado ao próximo agente. Use {pergunta}, {agente} e {resposta}."
+          "default": "Pergunta original do usuário:\n{{input}}\n\nResposta do agente {{previous.agents}}:\n{{previous.output}}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.",
+          "description": "Modo \"Em sequência\": texto enviado ao próximo agente. Use {{input}} (pergunta), {{previous.agents}} (quem respondeu) e {{previous.output}} (resposta). Os antigos {pergunta}, {agente} e {resposta} continuam valendo."
         },
         "orquestrador.typingAnimation": {
           "type": "boolean",
@@ -218,6 +242,40 @@
           "minimum": 1024,
           "maximum": 65000,
           "description": "Porta do app de configuração no navegador (só 127.0.0.1). Se estiver ocupada, usa uma das 10 seguintes."
+        },
+        "orquestrador.serverStartCommand": {
+          "type": "string",
+          "default": "omniroute serve --no-open --no-tray --port 20128",
+          "description": "Comando do botão \"Iniciar servidor\": roda num terminal do VS Code (ex.: o OmniRoute ou o script omniroute-up)."
+        },
+        "orquestrador.serverCwd": {
+          "type": "string",
+          "default": "",
+          "description": "Pasta onde o comando do servidor roda (vazio = pasta do workspace ou a pasta do usuário)."
+        },
+        "orquestrador.serverHealthUrl": {
+          "type": "string",
+          "default": "http://localhost:20128/api/monitoring/health",
+          "description": "URL que diz se o servidor de IA está no ar (GET com resposta 2xx). Vazio = não verifica. Usada para não abrir uma segunda instância e para o indicador na barra de status."
+        },
+        "orquestrador.serverStartTimeoutSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 600,
+          "description": "Quanto tempo esperar o servidor de IA ficar no ar depois de iniciar."
+        },
+        "orquestrador.serverStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mostra o indicador do servidor de IA (online/offline) na barra de status. Clique para iniciar ou parar."
+        },
+        "orquestrador.projectContextMaxKB": {
+          "type": "number",
+          "default": 400,
+          "minimum": 32,
+          "maximum": 4096,
+          "description": "Contexto do projeto: quanto conteúdo de arquivos (KB) entra no retrato enviado aos agentes. A árvore de arquivos vai sempre."
         }
       }
     }
