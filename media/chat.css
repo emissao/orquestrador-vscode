@@ -434,3 +434,15 @@ body.vscode-high-contrast-light .hljs-string { color: #0f4a85; }
 body.vscode-high-contrast-light .hljs-keyword, body.vscode-high-contrast-light .hljs-literal { color: #0f4a85; font-weight: 600; }
 body.vscode-high-contrast .slot, body.vscode-high-contrast-light .slot { border-color: var(--vscode-contrastBorder); }
 .msg-actions .vibing { margin-right: 6px; }
+
+/* ------------------------------------------------------------ passos do agente */
+.steps { list-style: none; margin: 2px 0 6px; padding: 0 0 0 2px; font-size: 0.85em; color: var(--muted); }
+.steps li { position: relative; padding: 1px 0 1px 16px; overflow-wrap: anywhere; }
+.steps li::before { content: '•'; position: absolute; left: 4px; }
+.steps li.ok::before { content: '✓'; left: 2px; color: var(--vscode-testing-iconPassed, #3fb950); }
+.steps.live li.now { color: var(--vscode-foreground); }
+.steps.live li.now::before { content: ''; left: 3px; top: 0.55em; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s infinite ease-in-out; }
+.steps-done { margin: 0 0 6px; font-size: 0.85em; color: var(--muted); }
+.steps-done summary { cursor: pointer; user-select: none; }
+.steps-done summary:hover { color: var(--vscode-foreground); }
+.steps-done .steps { margin-top: 4px; }

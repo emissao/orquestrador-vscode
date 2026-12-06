@@ -527,6 +527,19 @@ ${command}` : command }, 'Rodar');
     this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'running', start: started });
 
     const toolUses: string[] = [];
+    // Passos visíveis (como o "pensando" do Copilot): só eventos, nunca conteúdo ou chaves.
+    const steps: string[] = [];
+    const step = (text: string) => {
+      steps.push(text);
+      if (steps.length > 40) steps.shift();
+      this.post({ type: 'step', groupId, agentId: agent.id, stage, text });
+    };
+    const prov = this.store.providerOf(agent);
+    const model = prov && prov.kind !== 'directline' ? agent.model || prov.defaultModel : undefined;
+    if (inputIn.forwarded) step('Recebeu o resultado da etapa anterior');
+    step(`Enviando para ${prov?.name ?? 'o provedor'}${model ? ` · ${model}` : ''}`);
+    let typed = false;
+    let wrote = false;
     let lastPartial = 0;
     let pendingPartial: NodeJS.Timeout | undefined;
     const sendPartial = (t: string) => {
@@ -540,12 +553,20 @@ ${command}` : command }, 'Rodar');
         input.text,
         input.files,
         {
-          onTyping: () => this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'typing' }),
+          onTyping: () => {
+            if (!typed) step('O agente está digitando…');
+            typed = true;
+            this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'typing' });
+          },
+          onToolStart: (name, args) => step(toolStepLabel(name, args)),
           onTool: (summary) => {
             toolUses.push(summary);
+            step(`✓ ${summary}`);
             this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'tool', detail: summary });
           },
           onPartial: (t) => {
+            if (!wrote) step('Escrevendo a resposta…');
+            wrote = true;
             const now = Date.now();
             clearTimeout(pendingPartial);
             if (now - lastPartial > 120) {
@@ -572,6 +593,7 @@ ${command}` : command }, 'Rodar');
       if (gen !== this.generation) return undefined;
       const servedBy = (r as { servedBy?: ServedBy }).servedBy;
       if (servedBy && servedBy.index > 0) {
+        step(`Usou a alternativa ${servedBy.label}`);
         await this.add({
           id: newId(),
           role: 'notice',
@@ -604,6 +626,7 @@ ${command}` : command }, 'Rodar');
         ...(servedBy && this.store.providerOf(agent)?.kind !== 'directline' ? { via: servedBy.label } : {}),
         ...(r.usage ? { usage: r.usage } : {}),
         ...(toolUses.length ? { tools: toolUses } : {}),
+        steps: [...steps, `Concluído em ${((Date.now() - started) / 1000).toFixed(1)} s`],
       });
       return {
         text: r.text,
@@ -1269,4 +1292,28 @@ function preview(code: string): string {
   const lines = code.split('\n');
   const head = lines.slice(0, 8).map((l) => (l.length > 90 ? l.slice(0, 90) + '…' : l));
   return head.join('\n') + (lines.length > 8 ? `\n… (+${lines.length - 8} linhas)` : '');
+}
+
+/** Rótulo do passo de uma ferramenta: só o nome e o caminho/termo, nunca o conteúdo. */
+export function toolStepLabel(name: string, argsJson: string): string {
+  let a: Record<string, unknown> = {};
+  try {
+    a = JSON.parse(argsJson || '{}') ?? {};
+  } catch {
+    /* argumentos inválidos: rótulo sem detalhe */
+  }
+  const p = typeof a.path === 'string' ? a.path.slice(0, 120) : '';
+  switch (name) {
+    case 'list_files':
+      return `Listando arquivos${p ? ` em ${p}` : ' do projeto'}`;
+    case 'read_file':
+      return `Lendo ${p || 'arquivo'}`;
+    case 'search_text':
+      return `Buscando "${String(a.query ?? a.text ?? '').slice(0, 60)}" no projeto`;
+    case 'replace_in_file':
+    case 'write_to_file':
+      return `Propondo alteração em ${p || 'arquivo'}: aguardando sua aprovação na prévia`;
+    default:
+      return `Usando ${name}`;
+  }
 }

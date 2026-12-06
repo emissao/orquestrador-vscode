@@ -138,6 +138,8 @@ export interface SendCallbacks extends DLCallbacks {
   onPartial?: (text: string) => void;
   /** O agente usou uma ferramenta (resumo curto, sem conteúdo). */
   onTool?: (summary: string) => void;
+  /** Antes de rodar uma ferramenta (nome + argumentos JSON), para mostrar o passo em andamento. */
+  onToolStart?: (name: string, argsJson: string) => void;
 }
 
 export interface AgentResult {

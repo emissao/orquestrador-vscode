@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.0 — 2026-12-06
+
+### Novidades
+- **Passos do agente ao vivo** (como o "pensando" do Copilot): cada resposta mostra o que está acontecendo — para qual provedor/modelo foi enviado, resultado da etapa anterior recebido, arquivos lidos, buscas, alterações aguardando sua aprovação, alternativa usada, digitando/escrevendo. Ao terminar, vira um resumo recolhido ("▸ 5 passos") que dá para abrir. Só eventos: nunca conteúdo de arquivos nem chaves.
+
 ## 3.3.0 — 2026-12-06
 
 ### Melhorias

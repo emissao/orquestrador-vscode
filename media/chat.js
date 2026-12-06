@@ -534,12 +534,40 @@
     if (tab) tab.dataset.status = status;
   }
 
+  // Passos ao vivo (como o "pensando" do Copilot): mostra que o agente não travou.
+  function liveSteps(slot) {
+    let el = slot.querySelector('.steps.live');
+    if (!el) {
+      el = h('ul', 'steps live');
+      slot.querySelector('.slot-body').insertBefore(el, slot.querySelector('.slot-wait'));
+    }
+    return el;
+  }
+  function addStep(slot, text) {
+    const list = liveSteps(slot);
+    list.querySelectorAll('li.now').forEach((li) => li.classList.remove('now'));
+    const li = h('li', text.startsWith('✓') ? 'ok' : 'now', text.replace(/^✓\s*/, ''));
+    list.appendChild(li);
+    while (list.children.length > 8) list.firstChild.remove();
+    scrollBottom(false);
+  }
+  /** Depois de pronto: os passos viram um resumo recolhido ("▸ 5 passos"). */
+  function doneSteps(steps) {
+    const d = h('details', 'steps-done');
+    d.appendChild(h('summary', '', `${steps.length} ${steps.length === 1 ? 'passo' : 'passos'}`));
+    const ul = h('ul', 'steps');
+    steps.forEach((s) => ul.appendChild(h('li', s.startsWith('✓') ? 'ok' : '', s.replace(/^✓\s*/, ''))));
+    d.appendChild(ul);
+    return d;
+  }
+
   function fillSlot(slot, m) {
     const key = `${m.groupId}:${m.stage || 0}:${m.agentId}`;
     const body = slot.querySelector('.slot-body');
     if (m.role === 'bot') {
       slotData.set(key, { text: m.text, codeBlocks: m.codeBlocks || [] });
-      body.querySelectorAll('.md.partial').forEach((x) => x.remove());
+      body.querySelectorAll('.md.partial, .steps.live').forEach((x) => x.remove());
+      if ((m.steps || []).length) body.appendChild(doneSteps(m.steps));
       const md = h('div', 'md');
       md.innerHTML = m.html || ''; // gerado no host por markdown-it (html:false)
       body.appendChild(md);
@@ -1236,7 +1264,7 @@
         if (!slot) break;
         if (m.status === 'running') {
           // retry: limpa erro anterior
-          slot.querySelectorAll('.err-card').forEach((x) => x.remove());
+          slot.querySelectorAll('.err-card, .steps.live').forEach((x) => x.remove());
           updateSlotStatus(slot, 'running', m.start || Date.now());
         } else if (m.status === 'typing') {
           if (slot.dataset.status !== 'streaming') updateSlotStatus(slot, 'typing');
@@ -1247,6 +1275,11 @@
           if (label) label.textContent = `Consultando o projeto: ${m.detail || ''}`;
           slot.querySelectorAll('.md.partial').forEach((x) => x.remove());
         } else updateSlotStatus(slot, m.status);
+        break;
+      }
+      case 'step': {
+        const slot = findSlot(m.groupId, m.agentId, m.stage);
+        if (slot && slot.dataset.status !== 'done') addStep(slot, m.text);
         break;
       }
       case 'partial': {

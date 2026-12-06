@@ -51,6 +51,8 @@ export interface StoredMessage {
   usage?: Usage;
   /** Consultas ao projeto feitas pelo agente (resumos, sem conteúdo). */
   tools?: string[];
+  /** Passos mostrados enquanto o agente trabalhava (sem conteúdo nem chaves). */
+  steps?: string[];
 }
 
 export interface StoredFile {

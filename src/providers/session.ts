@@ -133,6 +133,7 @@ export class ChatSession implements AgentClient {
       working.push({ role: 'assistant', content: r.text, toolCalls: r.toolCalls });
       for (const call of r.toolCalls) {
         if (signal?.aborted) throw new DirectLineError('Resposta cancelada', 'aborted');
+        cb.onToolStart?.(call.name, call.arguments);
         const out = await this.s.tools!.run(call.name, call.arguments);
         cb.onTool?.(out.summary);
         this.s.logger?.(`ferramenta ${call.name}: ${out.summary}`);
