@@ -216,6 +216,11 @@
         ),
       );
     } else {
+      const srv = state.aiServer;
+      if (srv && srv.state !== 'unknown') {
+        const label = { online: 'IA online', starting: 'IA iniciando…', offline: 'IA offline' }[srv.state] || '';
+        right.append(h('button', { class: `conn link ${srv.state === 'online' ? 'on' : 'off'}`, title: 'Servidor de IA (ex.: OmniRoute). Clique para ver em Preferências.', onclick: () => go('settings') }, h('i'), label));
+      }
       right.append(h('span', { class: `conn ${online ? 'on' : 'off'}` }, h('i'), online ? 'Conectado ao VS Code' : 'Desconectado'));
     }
     const logo = h('span', { class: 'brand-logo' });
@@ -316,7 +321,8 @@
             'div',
             { class: 'meta' },
             p ? h('button', { class: `pill ${p.kind} link`, title: `Provedor: ${p.name} (${kindLabel(p.kind)})`, onclick: () => go('providers') }, icon(KINDS[p.kind] ? KINDS[p.kind].icon : 'spark'), p.name) : null,
-            inUse ? h('span', { class: 'pill inuse' }, 'no chat') : null,
+            inUse ? h('span', { class: 'pill inuse', title: 'Selecionado no chat: recebe as próximas perguntas' }, 'em uso') : null,
+            a.tools ? h('span', { class: 'pill tools', title: 'Pode ler o projeto (listar, ler e buscar arquivos, só leitura)' }, 'lê o projeto') : null,
           ),
         ),
         h(
@@ -1074,7 +1080,8 @@
     const d = h('div', { class: 'mini' }, h('span', { class: 'mini-node io' }, 'Pergunta'));
     for (const st of f.stages) {
       d.appendChild(h('span', { class: 'mini-arrow' }, icon('arrow')));
-      const g = h('span', { class: `mini-stage${st.agentIds.length > 1 ? ' par' : ''}` });
+      const g = h('span', { class: `mini-stage${st.agentIds.length > 1 ? ' par' : ''}`, title: `Etapa "${st.name || ''}"` });
+      if (st.name && !/^etapa\d+$/.test(st.name)) g.appendChild(h('span', { class: 'mini-step' }, st.name));
       for (const id of st.agentIds) {
         const a = byId(id);
         if (a) g.appendChild(h('span', { class: 'mini-node' }, avatar(a, 'xs'), a.name));
