@@ -73,6 +73,7 @@
           "systemPrompt": { "type": "string" },
           "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
           "maxTokens": { "type": "integer", "minimum": 1 },
+          "edits": { "type": "boolean", "description": "Pode alterar o projeto (com aprovação a cada mudança). Liga a leitura também." },
           "tools": { "type": "boolean", "description": "Pode ler o projeto (listar, ler e buscar arquivos, só leitura). Só APIs de modelo; o modelo precisa aceitar ferramentas." },
           "fallbacks": {
             "type": "array",

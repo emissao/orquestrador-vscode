@@ -35,7 +35,7 @@ interface Planned {
   after: string;
 }
 
-const FORBIDDEN_DIR = /(^|\/)(\.git|node_modules|\.terraform|\.venv|venv|__pycache__)(\/|$)/i;
+export const FORBIDDEN_DIR = /(^|\/)(\.git|node_modules|\.terraform|\.venv|venv|__pycache__)(\/|$)/i;
 
 /** Quantos arquivos a resposta traz (para mostrar o botão só quando há o que aplicar). */
 export function countApplicable(text: string, files: Array<{ name: string; mime: string }> = []): number {
@@ -49,7 +49,7 @@ function isTextMime(mime: string): boolean {
 }
 
 /** Resolve o caminho citado para um arquivo do workspace. undefined = proibido/fora do projeto. */
-async function resolveTarget(
+export async function resolveTarget(
   rel: string,
   roots: readonly vscode.WorkspaceFolder[],
   listed: Map<string, string[]>,
@@ -84,7 +84,7 @@ async function resolveTarget(
   return { uri: vscode.Uri.joinPath(root.uri, ...norm.split('/')), rel: norm };
 }
 
-async function readCurrent(uri: vscode.Uri): Promise<string | undefined> {
+export async function readCurrent(uri: vscode.Uri): Promise<string | undefined> {
   // Um documento aberto pode ter alterações não salvas: elas valem.
   const open = vscode.workspace.textDocuments?.find((d) => d.uri.toString() === uri.toString());
   if (open) return open.getText();

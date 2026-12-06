@@ -175,6 +175,16 @@ Igual ao Copilot: você digita e aparece uma sugestão **em cinza**. **Tab** ace
 
 Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado no [Continue](https://github.com/continuedev/continue) (Apache-2.0) — veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
 
+## Passo 11 — Deixar o agente programar sozinho (vibe coding, opcional)
+
+1. Abra a pasta do projeto no VS Code.
+2. Em **Agentes**, abra o agente (precisa ser de API, não Copilot Studio) e marque **Pode editar o projeto**.
+3. No chat, peça algo como: "crie um arquivo de testes para o app.ts".
+4. A cada arquivo que o agente quiser mudar, o VS Code mostra **a prévia**. Clique em **Aplicar** para aceitar ou **Descartar** para recusar.
+5. Errou? **Ctrl+Z** desfaz.
+
+> O agente nunca mexe em arquivos de senha (.env etc.), na pasta .git, fora do projeto, e não roda comandos.
+
 ## Coisas úteis no dia a dia
 
 | Quero… | Como |

@@ -10,6 +10,7 @@ import { ChainLink, FallbackClient } from '../providers/fallback';
 import { ChatSession } from '../providers/session';
 import type { AIProvider, ChatMessage } from '../providers/types';
 import { createWorkspaceTools } from '../workspaceTools';
+import { createEditTools, EDIT_SYSTEM_NOTE, mergeTools } from '../workspaceEdits';
 
 type Log = Pick<vscode.LogOutputChannel, 'info'>;
 
@@ -48,7 +49,10 @@ export class AgentClients {
     const history: ChatMessage[] = [];
     // Leitura do projeto (opcional, por agente): só com pasta aberta no VS Code.
     const roots = (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name, dir: f.uri.fsPath }));
-    const tools = a.tools && roots.length ? createWorkspaceTools(roots) : undefined;
+    const read = a.tools && roots.length ? createWorkspaceTools(roots) : undefined;
+    // Edição (opcional): cada mudança passa pela aprovação do usuário.
+    const tools = read && a.edits ? mergeTools(read, createEditTools(a.name, logger)) : read;
+    const systemPrompt = read && a.edits ? [a.systemPrompt, EDIT_SYSTEM_NOTE].filter(Boolean).join('\n\n') : a.systemPrompt;
     const link = (prov: ProviderConfig, model: string | undefined): ChainLink => {
       const m = prov.kind === 'directline' ? undefined : model || prov.defaultModel;
       return {
@@ -56,7 +60,7 @@ export class AgentClients {
         make: () =>
           new ChatSession(this.makeProvider(prov, undefined, a.name), {
             model: m,
-            systemPrompt: a.systemPrompt,
+            systemPrompt,
             temperature: a.temperature,
             maxTokens: a.maxTokens,
             stream: prov.stream !== false,

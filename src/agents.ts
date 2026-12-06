@@ -28,6 +28,8 @@ export interface AgentConfig {
   fallbacks?: AgentFallback[];
   /** Pode ler o projeto (listar, ler e buscar arquivos, só leitura). Desligado por padrão; só APIs de modelo. */
   tools?: boolean;
+  /** Pode alterar o projeto (replace_in_file/write_to_file), com aprovação a cada mudança. Inclui a leitura. */
+  edits?: boolean;
 }
 
 export interface AgentFallback {
@@ -43,12 +45,16 @@ export const MAX_FALLBACKS = 3;
  * Lança Error com mensagem para o usuário (sem valores sensíveis).
  */
 export function normalizeAgentExtras(
-  input: { temperature?: unknown; maxTokens?: unknown; fallbacks?: unknown; tools?: unknown },
+  input: { temperature?: unknown; maxTokens?: unknown; fallbacks?: unknown; tools?: unknown; edits?: unknown },
   primary: { providerId: string; model?: string; kind: string },
   providers: ProviderConfig[],
-): Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'> {
-  const out: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'> = {};
+): Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools' | 'edits'> {
+  const out: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools' | 'edits'> = {};
   if (primary.kind !== 'directline' && (input.tools === true || input.tools === 'true')) out.tools = true;
+  if (primary.kind !== 'directline' && (input.edits === true || input.edits === 'true')) {
+    out.edits = true;
+    out.tools = true; // editar exige ler antes
+  }
   const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : typeof v === 'number' ? v : Number(String(v).replace(',', '.')));
   if (primary.kind !== 'directline') {
     const t = num(input.temperature);
