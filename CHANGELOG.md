@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.1 — 2026-12-06
+
+### Correções
+- Portal no modo claro: textos e fundos do chat ficavam claros demais (as cores do tema não chegavam ao chat). Agora claro e escuro seguem o sistema corretamente.
+- Chat | Configuração viram um **controle segmentado** no topo das duas páginas do navegador.
+- README: passos 12 (várias conversas) e 13 (portal no navegador).
+
 ## 3.8.0 — 2026-12-06
 
 ### Novidades
