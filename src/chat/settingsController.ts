@@ -14,7 +14,7 @@ import type { ProfileManager } from '../profileManager';
 import { GitHubSync } from '../sync/githubSync';
 import { SyncError } from '../sync/githubClient';
 import { ServerManager, StartResult } from '../serverManager';
-import { ConfigServer, configHtml } from '../configServer';
+import { ChatConnector, ConfigServer, configHtml } from '../configServer';
 import { errMsg } from '../util';
 import { DEFAULT_CHAIN_PROMPT } from './conversation';
 
@@ -36,6 +36,8 @@ export interface SettingsHost {
   postChat(msg: Record<string, unknown>): void;
   /** Lista de agentes do chat mudou. */
   postAgents(): Promise<void>;
+  /** Liga uma tela de chat do navegador (portal) ao chat do VS Code. */
+  connectChat: ChatConnector;
 }
 
 interface Log {
@@ -75,7 +77,7 @@ export class SettingsController {
       log: (ev) => this.log.info(ev),
     });
     this.aiServer.onChange(() => void this.notify());
-    this.server = new ConfigServer(vscode.Uri.joinPath(ctx.extensionUri, 'media').fsPath, (m, p) => this.rpc(m, p, 'browser'), (ev) => this.log.info(ev));
+    this.server = new ConfigServer(vscode.Uri.joinPath(ctx.extensionUri, 'media').fsPath, (m, p) => this.rpc(m, p, 'browser'), (ev) => this.log.info(ev), (send) => host.connectChat(send));
   }
 
   private get store(): AgentStore {

@@ -216,6 +216,8 @@
         ),
       );
     } else {
+      // Portal: o chat do Orquestrador também roda aqui no navegador.
+      right.append(h('a', { class: 'btn primary', href: '/chat', title: 'O mesmo chat do VS Code, aqui no navegador' }, icon('chat'), 'Abrir o chat'));
       const srv = state.aiServer;
       if (srv && srv.state !== 'unknown') {
         const label = { online: 'IA online', starting: 'IA iniciando…', offline: 'IA offline' }[srv.state] || '';

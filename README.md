@@ -202,6 +202,7 @@ Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado 
 | Fazer várias tarefas ao mesmo tempo | Mande a pergunta, clique em **`+`** e mande outra. A primeira continua respondendo em segundo plano; o topo mostra **"1 rodando"**. |
 | Voltar a uma conversa, renomear ou apagar | Clique no **nome da conversa** no topo do chat: aparece a lista (● = respondendo). ✏️ renomeia, 🗑️ apaga (clique duas vezes). |
 | Configurar pelo navegador | Na tela de configuração, **Abrir no navegador**. Abre em `http://127.0.0.1:47615`, só no seu computador. |
+| Usar o Orquestrador no navegador (portal) | Na configuração aberta no navegador, clique em **Abrir o chat**. É o mesmo chat do VS Code (mesmas conversas e agentes), numa página maior. As abas **Chat** e **Configuração** ficam no topo. O VS Code precisa estar aberto. |
 
 ## Deu problema?
 

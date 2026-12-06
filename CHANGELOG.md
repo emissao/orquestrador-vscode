@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.8.0 — 2026-12-06
+
+### Novidades
+- **Portal no navegador**: além da configuração, o navegador agora tem o **chat** (`/chat`), com as mesmas funções do VS Code — conversas paralelas, agentes, fluxos, passos ao vivo, anexos, Vibing, Digitar. Abas **Chat** e **Configuração** no topo; tema claro/escuro.
+- É mais uma tela do mesmo chat: o que você faz no navegador aparece no VS Code e vice-versa. Agentes, conversas e chaves continuam só no VS Code; nenhuma chave vai para o navegador.
+- Segurança igual à da configuração: só `127.0.0.1`, token em todas as chamadas, Host/Origin conferidos, eventos por SSE e ações por POST JSON.
+
 ## 3.7.0 — 2026-12-06
 
 ### Novidades

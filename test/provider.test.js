@@ -1002,3 +1002,28 @@ test('conversas paralelas: uma responde em segundo plano enquanto a outra é usa
   await p.deleteConversation(second);
   assert.deepEqual(p.conversationIds(), [first]);
 });
+
+test('portal: o chat do navegador é mais uma tela do mesmo chat (mesma conversa, mesmas respostas)', async () => {
+  const { p, v } = await setup([GPT()], { select: (ids) => ({ ids: [ids.GPT] }) });
+  const got = [];
+  const conn = p.connectChat((m) => got.push(JSON.parse(JSON.stringify(m))));
+  await conn.receive({ type: 'ready' });
+  const init = got.find((m) => m.type === 'init');
+  assert.equal(init.convId, p.activeConversationId);
+  assert.equal(init.agents[0].name, 'GPT');
+  assert.equal(JSON.stringify(init).includes(oa.KEY), false, 'nenhuma chave vai para o navegador');
+
+  // Pergunta feita no navegador: a resposta aparece nas duas telas.
+  const done = v.waitFor((m) => m.type === 'busy' && m.busy === false);
+  await conn.receive({ type: 'send', text: 'pelo navegador', attachments: [], contexts: [] });
+  await done;
+  assert.ok(got.some((m) => m.type === 'append' && m.message.role === 'bot'));
+  assert.ok(v.posted.some((m) => m.type === 'append' && m.message.role === 'user' && m.message.text === 'pelo navegador'));
+  await conn.receive(null);
+  await conn.receive({ nada: 1 });
+  conn.close();
+  const before = got.length;
+  ask(v, 'depois de fechar');
+  await v.waitFor((m) => m.type === 'busy' && m.busy === false);
+  assert.equal(got.length, before, 'aba fechada não recebe mais nada');
+});

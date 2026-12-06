@@ -21,6 +21,12 @@ import { chatHtml, toView } from './chat/view';
 import { Conversation, ConversationData, ConversationHost, MAX_FILE_BYTES } from './chat/conversation';
 import { RpcOrigin, SettingsController, SettingsHost, SyncMethod } from './chat/settingsController';
 import type { IncomingAttachment, StoredMessage } from './chat/types';
+import type { ChatConnection } from './configServer';
+
+/** Uma tela que recebe os eventos do chat (webview do VS Code ou aba do navegador). */
+interface ChatSink {
+  postMessage(message: unknown): Thenable<boolean> | boolean;
+}
 
 // Compatibilidade: antes estes utilitários moravam aqui.
 export { botFileMime, mimeFor } from './chat/botFiles';
@@ -43,7 +49,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
   private readonly settings: SettingsController;
   /** Adapters avulsos (testes de conexão, autocompletar): fora das conversas. */
   private readonly tools: AgentClients;
-  private readonly webviews = new Set<vscode.Webview>();
+  /** Telas do chat: barra lateral, aba do editor e abas do navegador (portal). */
+  private readonly webviews = new Set<ChatSink>();
   private panel?: vscode.WebviewPanel;
   private readonly tracker: EditorTracker;
   private conversations: Conversation[] = [];
@@ -135,6 +142,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
     webview.html = chatHtml(webview, this.ctx.extensionUri);
     this.webviews.add(webview);
     webview.onDidReceiveMessage((m) => this.onMessage(m, webview).catch((e) => this.log.error(`erro no handler: ${errMsg(e)}`)));
+  }
+
+  /** Chat aberto no navegador (portal): mais uma tela do mesmo chat, ligada por SSE + POST. */
+  connectChat(send: (m: unknown) => void): ChatConnection {
+    const sink: ChatSink = { postMessage: (m) => (send(m), true) };
+    this.webviews.add(sink);
+    return {
+      receive: async (raw) => {
+        const m = raw && typeof raw === 'object' ? (raw as { type?: unknown; [k: string]: any }) : undefined;
+        if (!m || typeof m.type !== 'string') return;
+        await this.onMessage(m as { type: string }, sink).catch((e) => this.log.error(`erro no handler (navegador): ${errMsg(e)}`));
+      },
+      close: () => this.webviews.delete(sink),
+    };
   }
 
   /** Carrega (ou cria) o profile ativo. Chamado na ativação. */
@@ -349,7 +370,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
     this.post({ type: 'showAgents' });
   }
 
-  private async onMessage(m: { type: string; [k: string]: any }, from: vscode.Webview): Promise<void> {
+  private async onMessage(m: { type: string; [k: string]: any }, from: ChatSink): Promise<void> {
     switch (m.type) {
       case 'ready':
         return this.postInit(from);
@@ -633,7 +654,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, Conversatio
   }
 
   /** Estado completo da conversa ativa (abrir a tela, trocar de conversa). */
-  private async postInit(to?: vscode.Webview): Promise<void> {
+  private async postInit(to?: ChatSink): Promise<void> {
     const conv = this.active;
     const restored = this.restoredNoticePending && conv.messages.length > 0;
     this.restoredNoticePending = false;
