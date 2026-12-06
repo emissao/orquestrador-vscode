@@ -42,6 +42,8 @@ Nada de chave em arquivo: as chaves ficam no cofre do sistema.
 
 > Não apareceu? Aperte `Ctrl+Shift+P`, digite **Reload Window** e aperte Enter.
 
+💡 **Já usa o Orquestrador em outro computador?** Logo depois de instalar, a extensão pergunta: **Do GitHub** ou **Do computador**. Escolha e pronto: provedores, agentes, fluxos e chaves já vêm configurados, e você pode pular os Passos 3 e 4. Detalhes em [Levar a configuração para outro computador](#levar-a-configuração-para-outro-computador).
+
 ## Passo 3 — Pegar o "segredo" do seu agente no Copilot Studio
 
 O segredo é como uma senha que deixa a extensão conversar com o seu agente.
@@ -276,7 +278,7 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 2. O VS Code pede para entrar na sua conta do GitHub (só na primeira vez).
 3. Confirme o nome do repositório (ex.: `seu-usuario/orquestrador-config`). Se não existir, ele é criado **privado**.
 4. Crie uma **senha de sincronização** (mínimo 8 caracteres). Ela cifra as chaves antes de irem para o GitHub e fica só no cofre do VS Code deste computador. **Anote**: sem ela, ninguém abre as chaves, nem você.
-5. No outro computador: instale a extensão, clique em **Baixar do GitHub**, use o mesmo repositório e a mesma senha. Pronto: provedores, agentes, fluxos, preferências e chaves.
+5. No outro computador: instale a extensão e escolha **Do GitHub** na pergunta que aparece (ou, depois, **Importar do GitHub** em Preferências), use o mesmo repositório e a mesma senha. Pronto: provedores, agentes, fluxos, preferências e chaves.
 
 Mudou algo? Clique em **Enviar** de novo. Se outro computador tiver enviado antes, a extensão avisa antes de sobrescrever. **Trocar senha** recifra as chaves com uma senha nova; **Desligar** esquece o repositório e a senha só neste computador (nada é apagado no GitHub). Repositório **público é recusado**.
 
