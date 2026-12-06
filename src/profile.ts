@@ -23,6 +23,7 @@ export const SETTINGS_TYPES = {
   chainPrompt: 'string',
   typingAnimation: 'boolean',
   configPort: 'number',
+  projectContextMaxKB: 'number',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];

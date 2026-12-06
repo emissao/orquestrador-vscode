@@ -707,6 +707,48 @@ test('atualização da 2.1: agentes e profile antigos são migrados, com as chav
   assert.deepEqual(bots(v).map((b) => b.agentName).sort(), ['GPT', 'Orquestrador']);
 });
 
+test('contexto do projeto: prévia, confirmação e envio ao agente sem segredos', async () => {
+  const { v } = await setup([GPT()]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orq-ws-'));
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Infra do cliente');
+  fs.writeFileSync(path.join(dir, 'main.tf'), 'resource "azurerm_storage_account" "sa" {}\n');
+  fs.writeFileSync(path.join(dir, '.env'), 'ARM_CLIENT_SECRET=segredo-do-env-123456');
+  const prev = vscode.workspace.workspaceFolders;
+  vscode.workspace.workspaceFolders = [{ name: 'infra', uri: vscode.Uri.file(dir) }];
+  try {
+    // Sem confirmar: nada é anexado.
+    vscode.__infoAnswers.push(undefined);
+    await v.send({ type: 'projectContext' });
+    assert.ok(!v.posted.some((m) => m.type === 'addContext'));
+    assert.match(vscode.__calls.info.at(-1), /Enviar o contexto do projeto "infra"/);
+
+    // Ver prévia (abre o texto exato) e depois anexar.
+    const opened = vscode.__calls.opened.length;
+    vscode.__infoAnswers.push('Ver prévia', 'Anexar');
+    const added = v.waitFor((m) => m.type === 'addContext');
+    await v.send({ type: 'projectContext' });
+    const ctxMsg = (await added).context;
+    assert.equal(vscode.__calls.opened.length, opened + 1);
+    const preview = vscode.__calls.opened.at(-1).content;
+    assert.equal(preview, ctxMsg.text, 'a prévia é o que vai ser enviado');
+    assert.match(ctxMsg.label, /^Projeto infra · 2 arquivo\(s\)$/);
+    assert.match(ctxMsg.text, /\.env  \(segredo: conteúdo não lido\)/);
+    assert.ok(!ctxMsg.text.includes('segredo-do-env'));
+
+    v.send({ type: 'send', text: 'Revise o projeto', attachments: [], contexts: [ctxMsg] });
+    await idle(v);
+    const last = oaServer.state.bodies.at(-1).messages.at(-1).content;
+    assert.match(String(last), /azurerm_storage_account/);
+    assert.match(String(last), /Revise o projeto/);
+    assert.ok(!String(last).includes('segredo-do-env'));
+  } finally {
+    vscode.workspace.workspaceFolders = prev;
+  }
+  // Sem pasta aberta: só avisa.
+  await v.send({ type: 'projectContext' });
+  assert.match(vscode.__calls.info.at(-1), /abra uma pasta/);
+});
+
 test('log do host sem segredo, chave nem conteúdo', () => {
   const all = vscode.log.lines.join('\n');
   assert.ok(vscode.log.lines.length > 10);

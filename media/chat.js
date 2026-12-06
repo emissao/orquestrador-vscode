@@ -11,6 +11,7 @@
     logo:
       '<svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z"/><circle cx="12" cy="9.5" r="1.6" fill="currentColor"/><circle cx="7.8" cy="7" r="1.1"/><circle cx="16.2" cy="7" r="1.1"/><circle cx="7.8" cy="12" r="1.1"/><circle cx="16.2" cy="12" r="1.1"/><path d="M10.6 8.7 8.8 7.6M13.4 8.7l1.8-1.1M10.6 10.3l-1.8 1.1M13.4 10.3l1.8 1.1"/></svg>',
     clip: svg('<path d="M13.5 7.5 8 13a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3L6.4 11.2a1.2 1.2 0 0 1-1.7-1.7L10 4.2"/>'),
+    project: svg('<path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M5 8h6M5 10.5h4"/>'),
     fileCode: svg('<path d="M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5z"/><path d="M9 1.5v4h4"/><path d="m6.5 8.5-1.5 1.5 1.5 1.5M9.5 8.5l1.5 1.5-1.5 1.5"/>'),
     file: svg('<path d="M9 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5z"/><path d="M9 1.5v4h4"/>'),
     image: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.3"/><path d="m14.5 11-3.5-3.5-7 6"/>'),
@@ -85,6 +86,7 @@
         <div class="input-bar">
           <button type="button" class="icon-btn" id="attach-btn" title="Anexar arquivos (imagens, PDF, txt, docx, csv…)">${ICON.clip}</button>
           <button type="button" class="icon-btn" id="editor-btn" title="Anexar arquivo ou seleção do editor">${ICON.fileCode}</button>
+          <button type="button" class="icon-btn" id="project-btn" title="Contexto do projeto: estrutura e arquivos principais do workspace (com prévia antes de enviar)">${ICON.project}</button>
           <span class="spacer"></span>
           <span class="kbd-hint">Enter envia · Shift+Enter quebra linha</span>
           <button type="submit" class="send-btn" id="send-btn" title="Enviar (Enter)">${ICON.send}</button>
@@ -648,11 +650,12 @@
   function renderPending() {
     pendingEl.textContent = '';
     for (const c of contexts) {
-      const item = withIcon('div', 'pending-chip ctx', ICON.fileCode);
+      const isProject = c.kind === 'project';
+      const item = withIcon('div', 'pending-chip ctx', isProject ? ICON.project : ICON.fileCode);
       item.appendChild(h('span', 'chip-label', c.label));
-      item.appendChild(h('span', 'chip-extra', plural(c.lines, 'linha', 'linhas')));
+      item.appendChild(h('span', 'chip-extra', isProject ? `${Math.max(1, Math.round(c.text.length / 1024))} KB` : plural(c.lines, 'linha', 'linhas')));
       item.appendChild(removeBtn(() => (contexts = contexts.filter((x) => x.id !== c.id))));
-      item.title = 'Contexto do editor enviado com a próxima pergunta';
+      item.title = isProject ? 'Contexto do projeto enviado com a próxima pergunta' : 'Contexto do editor enviado com a próxima pergunta';
       pendingEl.appendChild(item);
     }
     for (const a of pending) {
@@ -869,6 +872,7 @@
   $('ph-config').addEventListener('click', () => post({ type: 'openConfig', section: 'agents' }));
   $('attach-btn').addEventListener('click', () => post({ type: 'pickFiles' }));
   $('editor-btn').addEventListener('click', () => post({ type: 'attachEditor' }));
+  $('project-btn').addEventListener('click', () => post({ type: 'projectContext' }));
   $('stop-btn').addEventListener('click', () => post({ type: 'stop' }));
   $('banner-close').addEventListener('click', () => (bannerEl.hidden = true));
   $('composer').addEventListener('submit', (e) => {

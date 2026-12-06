@@ -9,6 +9,10 @@
 - Atalhos de URL para os provedores mais comuns, sem nenhum modelo fixo no código.
 - Cabeçalhos extras por provedor (ex.: `HTTP-Referer` do OpenRouter). Cabeçalhos de autenticação são recusados: a chave fica sempre no cofre.
 - As APIs que informam uso de tokens passam a devolvê-lo (base para mostrar tokens por resposta).
+- **Contexto do projeto**: botão no chat (e comando *Orquestrador: Enviar contexto do projeto ao chat*) que monta um retrato do workspace (estrutura de pastas e os arquivos principais, README e configs primeiro) e anexa à próxima pergunta. Antes de enviar mostra o resumo e permite **Ver prévia** do texto exato.
+  - Respeita o `.gitignore` (via git; sem git, ignora pastas de dependência e build).
+  - Nunca lê arquivos de segredo (`.env`, chaves e certificados, `*.tfstate`, `terraform.tfvars`, `local.settings.json`, `.npmrc`…): eles aparecem só pelo nome. Valores com cara de credencial nos outros arquivos viram `[oculto]`.
+  - Binários e arquivos gerados (lockfiles, `.min.js`, `.map`) ficam só na árvore. O tamanho é limitado por `orquestrador.projectContextMaxKB` (padrão 400 KB).
 
 ### Mudanças
 - As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.

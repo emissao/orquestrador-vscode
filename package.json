@@ -114,6 +114,12 @@
         "icon": "$(file-symlink-file)"
       },
       {
+        "command": "orquestrador.projectContext",
+        "title": "Enviar contexto do projeto ao chat",
+        "category": "Orquestrador",
+        "icon": "$(folder-library)"
+      },
+      {
         "command": "orquestrador.showLog",
         "title": "Mostrar log",
         "category": "Orquestrador"
@@ -218,6 +224,13 @@
           "minimum": 1024,
           "maximum": 65000,
           "description": "Porta do app de configuração no navegador (só 127.0.0.1). Se estiver ocupada, usa uma das 10 seguintes."
+        },
+        "orquestrador.projectContextMaxKB": {
+          "type": "number",
+          "default": 400,
+          "minimum": 32,
+          "maximum": 4096,
+          "description": "Contexto do projeto: quanto conteúdo de arquivos (KB) entra no retrato enviado aos agentes. A árvore de arquivos vai sempre."
         }
       }
     }

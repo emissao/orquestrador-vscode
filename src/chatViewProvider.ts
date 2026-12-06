@@ -8,6 +8,7 @@ import { ChatSession } from './providers/session';
 import { acceptsAttachment, AIProvider } from './providers/types';
 import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
 import { ProfileManager } from './profileManager';
+import { buildProjectSnapshot } from './projectContext';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
 import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
@@ -263,6 +264,62 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'addContext', context: { id: newId(), label, fileName, language: doc.languageId, text, lines: text.split('\n').length } });
   }
 
+  /**
+   * Retrato do projeto (árvore + arquivos principais) anexado como contexto da próxima pergunta.
+   * Mostra o resumo e pede confirmação; "Ver prévia" abre o texto exato que será enviado.
+   */
+  async attachProjectContext(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) {
+      void vscode.window.showInformationMessage('Orquestrador: abra uma pasta ou workspace para enviar o contexto do projeto.');
+      return;
+    }
+    const kb = Math.min(4096, Math.max(32, vscode.workspace.getConfiguration('orquestrador').get<number>('projectContextMaxKB', 400)));
+    let snap: Awaited<ReturnType<typeof buildProjectSnapshot>>;
+    try {
+      snap = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Orquestrador: lendo o projeto…' }, () =>
+        buildProjectSnapshot(
+          folders.map((f) => ({ name: f.name, dir: f.uri.fsPath })),
+          { maxTotalBytes: kb * 1024, maxFileBytes: Math.min(kb * 1024, 120 * 1024) },
+        ),
+      );
+    } catch (e) {
+      this.log.warn(`contexto do projeto: falha ao ler (${errMsg(e)})`);
+      void vscode.window.showWarningMessage('Orquestrador: não foi possível ler o projeto.');
+      return;
+    }
+    if (!snap.files) {
+      void vscode.window.showInformationMessage('Orquestrador: nenhum arquivo encontrado no workspace.');
+      return;
+    }
+    const sk = snap.skipped;
+    const detail = [
+      `${snap.included.length} de ${snap.files} arquivo(s) com conteúdo (~${Math.max(1, Math.round(snap.contentBytes / 1024))} KB${snap.source === 'git' ? ', respeitando o .gitignore' : ''}).`,
+      sk.secret.length ? `Segredos não lidos (${sk.secret.length}): ${sk.secret.slice(0, 6).join(', ')}${sk.secret.length > 6 ? '…' : ''}` : '',
+      snap.redactedLines ? `Valores com cara de credencial mascarados: ${snap.redactedLines}.` : '',
+      sk.budget.length || sk.large.length ? `Sem conteúdo por tamanho: ${sk.budget.length + sk.large.length} (limite em orquestrador.projectContextMaxKB = ${kb} KB).` : '',
+      sk.binary.length + sk.generated.length ? `Binários e gerados (só na árvore): ${sk.binary.length + sk.generated.length}.` : '',
+      'O texto vai para os agentes selecionados junto com a próxima pergunta.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const title = `Enviar o contexto do projeto${folders.length === 1 ? ` "${folders[0].name}"` : ''}?`;
+    let pick = await vscode.window.showInformationMessage(title, { modal: true, detail }, 'Anexar', 'Ver prévia');
+    if (pick === 'Ver prévia') {
+      const doc = await vscode.workspace.openTextDocument({ content: snap.text, language: 'markdown' });
+      await vscode.window.showTextDocument(doc, { preview: true });
+      pick = await vscode.window.showInformationMessage(title, { modal: true, detail }, 'Anexar');
+    }
+    if (pick !== 'Anexar') return;
+    this.log.info(`contexto do projeto anexado: ${snap.included.length}/${snap.files} arquivo(s), ${snap.redactedLines} valor(es) mascarado(s)`);
+    if (!this.panel?.visible) await vscode.commands.executeCommand('orquestrador.chat.focus');
+    const label = `Projeto${folders.length === 1 ? ` ${folders[0].name}` : ''} · ${snap.included.length} arquivo(s)`;
+    this.post({
+      type: 'addContext',
+      context: { id: newId(), label, fileName: 'contexto-projeto', language: 'markdown', text: snap.text, lines: snap.text.split('\n').length, kind: 'project' },
+    });
+  }
+
   /** Pergunta qual provedor e pede o segredo/chave (InputBox de senha). */
   async pickAndSetSecret(): Promise<void> {
     const p = await this.pickProvider('Definir a chave de qual provedor?');
@@ -324,6 +381,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return this.readUris((m.uris as string[]).map((u) => vscode.Uri.parse(u)));
       case 'attachEditor':
         return this.attachFromEditor();
+      case 'projectContext':
+        return this.attachProjectContext();
       case 'openPanel':
         return this.openPanel();
       case 'openConfig':
@@ -601,10 +660,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const c of contexts) {
       if (c.text.length <= MAX_INLINE_CONTEXT) {
         const fence = c.text.includes('```') ? '````' : '```';
-        blocks.push(`Contexto do editor — \`${c.label}\`:\n${fence}${c.language}\n${c.text}\n${fence}`);
+        blocks.push(`Contexto — \`${c.label}\`:\n${fence}${c.language}\n${c.text}\n${fence}`);
       } else {
         files.push({ name: `${c.fileName}.txt`.replace(/\.txt\.txt$/, '.txt'), mime: 'text/plain', data: new TextEncoder().encode(c.text) });
-        blocks.push(`(Contexto do editor anexado como arquivo: ${c.label})`);
+        blocks.push(`(Contexto anexado como arquivo: ${c.label})`);
       }
     }
     let text = textIn.trim();
