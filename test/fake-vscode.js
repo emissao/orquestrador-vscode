@@ -163,7 +163,7 @@ const api = {
     },
     withProgress: async (_o, fn) => fn({ report() {} }, { isCancellationRequested: false }),
     createTerminal: (o) => {
-      const t = { name: o.name, show() {}, sendText: (text, exec) => calls.terminal.push({ name: t.name, text, exec }) };
+      const t = { name: o.name, disposed: false, show() {}, dispose() { t.disposed = true; }, sendText: (text, exec) => calls.terminal.push({ name: t.name, text, exec }) };
       api.window.activeTerminal = t;
       return t;
     },

@@ -22,6 +22,11 @@
 - Ao salvar, o fluxo é conferido: nome de etapa repetido, variável desconhecida ou referência a uma etapa que ainda não rodou são recusados com a etapa indicada.
 - Novo canal de saída **Orquestrador · Fluxos**: registra cada execução (etapa, agente, provedor, modelo, tempo, tokens, alternativa usada), sem nenhum texto da pergunta ou das respostas.
 - O `profile.json` ganha validação no editor (JSON Schema): autocompletar e avisos ao editar à mão.
+- **Servidor de IA gerenciado** (OmniRoute ou outro):
+  - Indicador na barra de status: **● IA** online / **○ IA** offline (verifica a cada 30 s pela URL de saúde, padrão `http://localhost:20128/api/monitoring/health`). Clique para iniciar ou parar.
+  - **Iniciar** não abre uma segunda instância: se o servidor já responde, nada é executado. Depois de rodar o comando, espera ficar online (até `orquestrador.serverStartTimeoutSeconds`, padrão 60 s).
+  - **Parar** (botão em Preferências e comando *Parar o servidor de IA*) e o fechamento do VS Code só encerram o servidor que o próprio Orquestrador iniciou.
+  - Na primeira ativação da 3.0 é cadastrado o provedor **OmniRoute** (`http://localhost:20128/v1`), sem modelo fixo: escolha o combo em Agentes. Apagado, ele não volta.
 
 ### Mudanças
 - As chaves agora são **por provedor**, não por agente. Ao atualizar, cada agente da 2.x vira um provedor + agente com os mesmos ids, e a chave é movida para o provedor. Fluxos e seleção continuam iguais.

@@ -173,6 +173,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .add-card .ic svg { width: 22px; height: 22px; }
 
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; font-size: 0.76em; font-weight: 600; background: var(--hover); color: var(--muted); }
+.pill.server-online { color: var(--vscode-testing-iconPassed, #3fb950); background: color-mix(in srgb, var(--vscode-testing-iconPassed, #3fb950) 14%, transparent); }
+.pill.server-starting { color: var(--vscode-editorWarning-foreground, #d29922); }
+.pill.server-offline { color: var(--vscode-errorForeground, #f85149); }
 .pill.directline { color: var(--c0); background: color-mix(in srgb, var(--c0) 14%, transparent); }
 .pill.openai { color: var(--c3); background: color-mix(in srgb, var(--c3) 14%, transparent); }
 .pill.inuse { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }

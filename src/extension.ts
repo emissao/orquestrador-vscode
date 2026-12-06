@@ -39,6 +39,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('orquestrador.attachEditor', () => provider.attachFromEditor()),
     vscode.commands.registerCommand('orquestrador.projectContext', () => provider.attachProjectContext()),
     vscode.commands.registerCommand('orquestrador.startServer', () => provider.startServer('command')),
+    vscode.commands.registerCommand('orquestrador.stopServer', () => {
+      const r = provider.stopAiServer();
+      void (r.stopped ? vscode.window.showInformationMessage(`Orquestrador: ${r.message}`) : vscode.window.showWarningMessage(`Orquestrador: ${r.message}`));
+    }),
+    vscode.commands.registerCommand('orquestrador.serverToggle', () => toggleServer(provider)),
+    vscode.window.onDidCloseTerminal((t) => provider.aiServer.terminalClosed(t)),
     vscode.commands.registerCommand('orquestrador.showLog', () => log.show()),
 
     context.secrets.onDidChange((e) => {
@@ -46,8 +52,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('orquestrador')) provider.onConfigChanged();
+      if (e.affectsConfiguration('orquestrador.serverStatusBar') || e.affectsConfiguration('orquestrador.serverHealthUrl')) {
+        status.refresh();
+        void provider.aiServer.check();
+      }
     }),
   );
+  const status = serverStatusBar(provider);
+  context.subscriptions.push(status);
 
   // 2.x -> 3.0: agentes com URL própria viram provedor + agente (chaves passam para o provedor).
   try {
@@ -73,7 +85,82 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   } catch (e) {
     log.warn(`profile não carregado: ${(e as { code?: string })?.code ?? 'erro'}`);
   }
+  await seedOmniRoute(context, provider, log);
   log.info('extensão ativada');
+}
+
+const OMNIROUTE_SEEDED = 'orquestrador.omniRouteSeeded';
+
+/** Primeira ativação da 3.0: deixa um provedor OmniRoute pronto (localhost:20128), sem modelo fixo. */
+async function seedOmniRoute(context: vscode.ExtensionContext, provider: ChatViewProvider, log: vscode.LogOutputChannel): Promise<void> {
+  if (context.globalState.get<boolean>(OMNIROUTE_SEEDED)) return;
+  try {
+    if (!provider.store.providers().some((p) => /:20128(\/|$)/.test(p.baseUrl))) {
+      await provider.store.saveProvider({ name: 'OmniRoute', kind: 'openai-compatible', baseUrl: 'http://localhost:20128/v1', auth: 'bearer' });
+      log.info('provedor OmniRoute (localhost:20128) cadastrado');
+    }
+  } catch (e) {
+    log.warn(`provedor OmniRoute não cadastrado: ${e instanceof Error ? e.message : e}`);
+  } finally {
+    // Uma vez só: se o usuário apagar o provedor, ele não volta.
+    await context.globalState.update(OMNIROUTE_SEEDED, true);
+  }
+}
+
+/** Clique no indicador: inicia se está fora do ar; para se foi o Orquestrador que iniciou. */
+async function toggleServer(provider: ChatViewProvider): Promise<void> {
+  const s = provider.aiServer;
+  await s.check();
+  if (s.state === 'online') {
+    if (!s.ownedByUs) {
+      void vscode.window.showInformationMessage('Orquestrador: o servidor de IA está online (iniciado fora do Orquestrador).');
+      return;
+    }
+    const ok = await vscode.window.showWarningMessage('Parar o servidor de IA iniciado pelo Orquestrador?', 'Parar');
+    if (ok === 'Parar') provider.stopAiServer();
+    return;
+  }
+  if (s.state === 'starting') return;
+  await provider.startServer('command');
+}
+
+/** Indicador ● online / ○ offline na barra de status, com verificação a cada 30 s. */
+function serverStatusBar(provider: ChatViewProvider): vscode.Disposable & { refresh(): void } {
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
+  item.command = 'orquestrador.serverToggle';
+  const enabled = () => {
+    const cfg = vscode.workspace.getConfiguration('orquestrador');
+    return cfg.get<boolean>('serverStatusBar', true) && !!(cfg.get<string>('serverHealthUrl', '') || '').trim();
+  };
+  const refresh = () => {
+    if (!enabled()) return item.hide();
+    const s = provider.aiServer;
+    const owned = s.ownedByUs ? ' (iniciado pelo Orquestrador)' : '';
+    const view: Record<string, [string, string]> = {
+      online: ['$(circle-filled) IA', `Servidor de IA online${owned}. Clique para parar.`],
+      starting: ['$(loading~spin) IA', 'Servidor de IA iniciando…'],
+      offline: ['$(circle-outline) IA', 'Servidor de IA offline. Clique para iniciar.'],
+      unknown: ['$(circle-outline) IA', 'Servidor de IA: verificando… Clique para iniciar.'],
+    };
+    [item.text, item.tooltip] = view[s.state];
+    if (s.state === 'online' && !s.ownedByUs) item.tooltip = 'Servidor de IA online (iniciado fora do Orquestrador).';
+    item.show();
+  };
+  const sub = provider.aiServer.onChange(refresh);
+  refresh();
+  const tick = () => {
+    if (enabled()) void provider.aiServer.check();
+  };
+  tick();
+  const timer = setInterval(tick, 30_000);
+  return {
+    refresh,
+    dispose: () => {
+      clearInterval(timer);
+      sub.dispose();
+      item.dispose();
+    },
+  };
 }
 
 export function deactivate(): void {

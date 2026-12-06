@@ -1435,17 +1435,43 @@
           settingsDirty = false;
         }
         const r = await api('startServer');
-        if (r.started) toast('Comando enviado ao terminal "Orquestrador · servidor" no VS Code.');
+        if (r.message) toast(r.message, r.started ? undefined : 'error');
+        refresh();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    const stop = async () => {
+      try {
+        const r = await api('aiServerStop');
+        toast(r.message, r.stopped ? undefined : 'error');
+        state.aiServer = await api('aiServerCheck');
         render();
       } catch (e) {
         toast(e.message, 'error');
       }
     };
+    const check = async () => {
+      try {
+        // Só o status: não descarta edições ainda não salvas das Preferências.
+        state.aiServer = await api('aiServerCheck');
+        render();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+    const srv = state.aiServer || { state: 'unknown', owned: false };
+    const label = { online: 'online', starting: 'iniciando…', offline: 'offline', unknown: 'não verificado' }[srv.state] || srv.state;
     return h(
       'div',
       { class: 'profile-box server-start' },
-      h('h2', { class: 'group-title first' }, 'Servidor de IA'),
-      h('p', { class: 'muted small' }, 'O comando que sobe o seu servidor local (ex.: OmniRoute). O botão abre um terminal no VS Code e roda o comando.'),
+      h(
+        'h2',
+        { class: 'group-title first' },
+        'Servidor de IA ',
+        h('span', { class: `pill server-${srv.state}`, title: srv.owned ? 'Iniciado pelo Orquestrador' : '' }, label),
+      ),
+      h('p', { class: 'muted small' }, 'O comando que sobe o seu servidor local (ex.: OmniRoute). Se ele já estiver no ar, nada é aberto de novo. Ao fechar o VS Code, o Orquestrador só encerra o servidor que ele mesmo iniciou.'),
       h(
         'label',
         { class: 'field' },
@@ -1459,7 +1485,20 @@
         h('span', { class: 'label' }, 'Pasta (opcional)'),
         h('input', { value: s.serverCwd || '', placeholder: 'vazio = pasta do workspace', spellcheck: 'false', oninput: (e) => ((s.serverCwd = e.target.value), dirty()) }),
       ),
-      h('div', { class: 'profile-actions' }, h('button', { class: 'btn primary', onclick: start }, icon('play'), 'Iniciar no terminal')),
+      h(
+        'label',
+        { class: 'field' },
+        h('span', { class: 'label' }, 'URL de saúde'),
+        h('input', { value: s.serverHealthUrl || '', placeholder: 'http://localhost:20128/api/monitoring/health', spellcheck: 'false', oninput: (e) => ((s.serverHealthUrl = e.target.value), dirty()) }),
+        h('span', { class: 'hint' }, 'Responde 2xx quando o servidor está no ar. Vazio = não verifica (e não mostra o indicador na barra de status).'),
+      ),
+      h(
+        'div',
+        { class: 'profile-actions' },
+        h('button', { class: 'btn primary', onclick: start, disabled: srv.state === 'online' || srv.state === 'starting' }, icon('play'), 'Iniciar no terminal'),
+        srv.owned ? h('button', { class: 'btn', onclick: stop }, 'Parar') : null,
+        h('button', { class: 'btn ghost', onclick: check, title: 'Verificar agora' }, icon('refresh'), 'Verificar'),
+      ),
     );
   }
 

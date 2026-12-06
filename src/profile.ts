@@ -26,6 +26,9 @@ export const SETTINGS_TYPES = {
   projectContextMaxKB: 'number',
   serverStartCommand: 'string',
   serverCwd: 'string',
+  serverHealthUrl: 'string',
+  serverStartTimeoutSeconds: 'number',
+  serverStatusBar: 'boolean',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];

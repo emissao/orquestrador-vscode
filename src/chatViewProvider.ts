@@ -11,6 +11,7 @@ import { acceptsAttachment, AIProvider } from './providers/types';
 import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
+import { ServerManager, StartResult } from './serverManager';
 import { defaultStepName, renderTemplate, StepOutput, TemplateContext } from './flowTemplate';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
@@ -138,7 +139,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private inputs = new Map<string, RunInput>();
   private readonly tracker: EditorTracker;
   private configPanel?: vscode.WebviewPanel;
-  private serverTerminal?: vscode.Terminal;
+  /** Servidor de IA local (ex.: OmniRoute): saúde, iniciar sem duplicar, parar o que abrimos. */
+  readonly aiServer: ServerManager;
   private readonly server: ConfigServer;
   readonly profile: ProfileManager;
 
@@ -168,6 +170,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.messages = ctx.workspaceState.get<StoredMessage[]>(HISTORY_KEY, []);
     this.restoredNoticePending = this.messages.length > 0;
     this.tracker = new EditorTracker();
+    this.aiServer = new ServerManager({
+      config: () => {
+        const cfg = vscode.workspace.getConfiguration('orquestrador');
+        return {
+          command: cfg.get<string>('serverStartCommand', '') || '',
+          cwd: (cfg.get<string>('serverCwd', '') || '').trim() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir(),
+          healthUrl: cfg.get<string>('serverHealthUrl', '') || '',
+          startTimeoutSeconds: cfg.get<number>('serverStartTimeoutSeconds', 60) || 60,
+        };
+      },
+      openTerminal: (command, cwd) => {
+        const t = vscode.window.createTerminal({ name: 'Orquestrador · servidor', cwd });
+        t.show(true);
+        t.sendText(command, true);
+        return t;
+      },
+      log: (ev) => this.log.info(ev),
+    });
+    this.aiServer.onChange(() => void this.notify());
     this.tracker.onDidChange((target) => this.post({ type: 'target', target }));
     this.server = new ConfigServer(vscode.Uri.joinPath(ctx.extensionUri, 'media').fsPath, (m, p) => this.rpc(m, p, 'browser'), (ev) =>
       this.log.info(ev),
@@ -216,6 +237,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   dispose(): void {
     this.profile.dispose();
     this.server.stop();
+    this.aiServer.dispose();
     this.abort?.abort();
     this.clients.forEach((c) => c.dispose());
     this.tracker.dispose();
@@ -335,24 +357,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * Roda o comando do servidor de IA (orquestrador.serverStartCommand) num terminal do VS Code.
    * Pedido pelo navegador: confirma no VS Code antes (a página local não executa nada sozinha).
    */
-  async startServer(origin: 'webview' | 'browser' | 'command'): Promise<boolean> {
-    const cfg = vscode.workspace.getConfiguration('orquestrador');
-    const command = (cfg.get<string>('serverStartCommand', '') || '').trim();
+  async startServer(origin: 'webview' | 'browser' | 'command'): Promise<StartResult | undefined> {
+    const command = (vscode.workspace.getConfiguration('orquestrador').get<string>('serverStartCommand', '') || '').trim();
     if (!command) {
       void vscode.window.showWarningMessage('Orquestrador: defina o comando do servidor em Configurações → Preferências → Servidor de IA.');
-      return false;
+      return { outcome: 'nocommand', message: 'Defina o comando do servidor.' };
     }
     if (origin === 'browser') {
       const ok = await vscode.window.showWarningMessage('Rodar o comando do servidor num terminal do VS Code?', { modal: true, detail: command }, 'Rodar');
-      if (ok !== 'Rodar') return false;
+      if (ok !== 'Rodar') return undefined;
     }
-    const cwd = (cfg.get<string>('serverCwd', '') || '').trim() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-    const alive = this.serverTerminal && vscode.window.terminals?.includes(this.serverTerminal);
-    if (!alive) this.serverTerminal = vscode.window.createTerminal({ name: 'Orquestrador · servidor', cwd });
-    this.serverTerminal!.show(true);
-    this.serverTerminal!.sendText(command, true);
-    this.log.info('comando do servidor enviado ao terminal');
-    return true;
+    const r = await this.aiServer.launch();
+    if (origin === 'command') void vscode.window.showInformationMessage(`Orquestrador: ${r.message}`);
+    return r;
+  }
+
+  /** Para o servidor de IA (só se foi o Orquestrador que o iniciou). */
+  stopAiServer(): { stopped: boolean; message: string } {
+    return this.aiServer.stop();
   }
 
   /** Pergunta qual provedor e pede o segredo/chave (InputBox de senha). */
@@ -833,6 +855,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       selection: this.store.selection(),
       settings,
       server: this.server.running ? this.server.url?.replace(/\?t=.*/, '') : null,
+      aiServer: { state: this.aiServer.state, owned: this.aiServer.ownedByUs },
     };
   }
 
@@ -991,8 +1014,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       case 'openInBrowser':
         return { url: await this.openConfigInBrowser() };
-      case 'startServer':
-        return { started: await this.startServer(origin) };
+      case 'startServer': {
+        const r = await this.startServer(origin);
+        return { started: !!r && (r.outcome === 'started' || r.outcome === 'already'), outcome: r?.outcome, message: r?.message };
+      }
+      case 'aiServerStop':
+        return this.stopAiServer();
+      case 'aiServerCheck':
+        await this.aiServer.check();
+        return { state: this.aiServer.state, owned: this.aiServer.ownedByUs };
       case 'stopServer':
         this.stopConfigServer();
         return true;

@@ -781,15 +781,31 @@ test('botão "Iniciar no terminal": roda o comando configurado; pelo navegador, 
   const call = configCaller(p);
   vscode.__config.serverStartCommand = 'omniroute serve --no-open --no-tray --port 20128';
   const before = vscode.__calls.terminal.length;
-  assert.deepEqual(await call('startServer'), { started: true });
+  vscode.__config.serverHealthUrl = '';
+  assert.equal((await call('startServer')).started, true);
   assert.deepEqual(vscode.__calls.terminal.at(-1), { name: 'Orquestrador · servidor', text: 'omniroute serve --no-open --no-tray --port 20128', exec: true });
   // Navegador: sem confirmar, não roda.
-  assert.deepEqual(await p.rpc('startServer', {}, 'browser'), { started: false });
+  assert.equal((await p.rpc('startServer', {}, 'browser')).started, false);
   assert.equal(vscode.__calls.terminal.length, before + 1);
   vscode.__warnAnswers.push('Rodar');
-  assert.deepEqual(await p.rpc('startServer', {}, 'browser'), { started: true });
+  assert.equal((await p.rpc('startServer', {}, 'browser')).started, true);
+  // Já online (URL de saúde responde 200): não abre outra instância nem para o que não abriu.
+  const http = require('node:http');
+  const hs = http.createServer((_q, r) => r.end('ok'));
+  await new Promise((r) => hs.listen(0, '127.0.0.1', r));
+  vscode.__config.serverHealthUrl = `http://127.0.0.1:${hs.address().port}/api/monitoring/health`;
+  p.aiServer.stop();
+  const n = vscode.__calls.terminal.length;
+  const r = await call('startServer');
+  assert.equal(r.outcome, 'already');
+  assert.equal(vscode.__calls.terminal.length, n);
+  assert.equal((await call('aiServerCheck')).state, 'online');
+  assert.equal((await call('aiServerStop')).stopped, false);
+  assert.deepEqual((await call('getState')).aiServer, { state: 'online', owned: false });
+  await new Promise((r) => hs.close(r));
+  delete vscode.__config.serverHealthUrl;
   vscode.__config.serverStartCommand = '  ';
-  assert.deepEqual(await call('startServer'), { started: false });
+  assert.equal((await call('startServer')).started, false);
   delete vscode.__config.serverStartCommand;
 });
 
