@@ -38,8 +38,7 @@ export interface Hunk {
 /** Linguagens de comando: blocos delas são para rodar, não para virar arquivo. */
 const COMMAND_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console', 'powershell', 'ps', 'ps1', 'pwsh', 'cmd', 'bat', 'shellsession', 'terminal']);
 
-/** Caminho com extensão: src/app.ts, main.tf, .github/workflows/ci.yml, Dockerfile não (sem extensão). */
-const PATH_TOKEN = /(?:[A-Za-z]:)?[\w.\-@/\\]*[\w\-@]\.[A-Za-z0-9]{1,10}/g;
+/** Nomes de arquivo comuns sem extensão. */
 const KNOWN_NAMES = /^(Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile|Rakefile|\.gitignore|\.dockerignore|\.editorconfig)$/;
 
 function looksLikePath(s: string): boolean {

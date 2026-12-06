@@ -1,23 +1,28 @@
 import * as vscode from 'vscode';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { BotFile, DirectLineAttachment, DirectLineError, sanitizeFileName } from './directline';
-import { AgentClient, AgentConfig, AgentStore, Flow, PROFILE_STATE_KEYS, ProviderConfig, needsSecret, secretKeyFor } from './agents';
-import { createProvider, KIND_LABEL } from './providers/config';
-import { ChatSession } from './providers/session';
-import { ChainLink, FallbackClient, ServedBy } from './providers/fallback';
-import type { ChatMessage, Usage } from './providers/types';
-import { acceptsAttachment, AIProvider } from './providers/types';
+import { DirectLineAttachment, DirectLineError } from './directline';
+import { AgentConfig, AgentStore, PROFILE_STATE_KEYS, ProviderConfig, needsSecret, secretKeyFor } from './agents';
+import { KIND_LABEL } from './providers/config';
+import type { ServedBy } from './providers/fallback';
+import { acceptsAttachment } from './providers/types';
+import { extractSpecialists, renderMarkdown } from './markdown';
 import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
 import { ServerManager, StartResult } from './serverManager';
-import { createWorkspaceTools } from './workspaceTools';
-import { applyAnswer, countApplicable } from './vibing';
+import { applyAnswer } from './vibing';
 import { defaultStepName, renderTemplate, StepOutput, TemplateContext } from './flowTemplate';
 import { ConfigServer, configHtml } from './configServer';
-import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
 import { EditorTracker, typeIntoEditor, typeIntoTerminal } from './typer';
+import { errMsg, newId } from './util';
+import { AgentClients } from './chat/agentClients';
+import { BotFileStore, mimeFor } from './chat/botFiles';
+import { chatHtml, toView } from './chat/view';
+import type { AgentOutput, EditorContext, GroupMode, IncomingAttachment, RunInput, StoredMessage } from './chat/types';
+
+// Compatibilidade: antes estes utilitários moravam aqui.
+export { botFileMime, mimeFor } from './chat/botFiles';
 
 const HISTORY_KEY = 'orquestrador.history.v1';
 const MAX_HISTORY = 300;
@@ -26,115 +31,14 @@ const MAX_INLINE_CONTEXT = 24_000;
 export const DEFAULT_CHAIN_PROMPT =
   'Pergunta original do usuário:\n{{input}}\n\nResposta do agente {{previous.agents}}:\n{{previous.output}}\n\nRevise a resposta acima: corrija erros, complemente o que faltar e entregue a versão final.';
 
-type Role = 'user' | 'bot' | 'notice' | 'error' | 'group';
-type GroupMode = 'single' | 'parallel' | 'chain' | 'flow';
-
-interface GroupStage {
-  agents: GroupAgent[];
-  prompt?: string;
-}
-
-
-interface GroupAgent {
-  id: string;
-  name: string;
-  color: number;
-  kind: string;
-}
-
-interface StoredMessage {
-  id: string;
-  role: Role;
-  text: string;
-  time: number;
-  // user
-  attachments?: string[];
-  contexts?: string[];
-  // group
-  mode?: GroupMode;
-  stages?: GroupStage[];
-  flowName?: string;
-  // bot / error / notice dentro de um grupo
-  groupId?: string;
-  agentId?: string;
-  /** Etapa dentro do grupo (o mesmo agente pode aparecer em mais de uma). */
-  stage?: number;
-  agentName?: string;
-  color?: number;
-  elapsedMs?: number;
-  partial?: boolean;
-  errorTitle?: string;
-  retry?: boolean;
-  /** bot: arquivos enviados pelo agente (o conteúdo fica em disco, ver filesDir). */
-  files?: StoredFile[];
-  /** bot: quem respondeu (provedor · modelo) e uso de tokens, quando a API informa. */
-  via?: string;
-  usage?: Usage;
-  /** Consultas ao projeto feitas pelo agente (resumos, sem conteúdo). */
-  tools?: string[];
-}
-
-interface StoredFile {
-  name: string;
-  mime: string;
-  size?: number;
-  /** Conteúdo gravado em filesDir(mensagem)/name. */
-  saved: boolean;
-  url?: string;
-  error?: string;
-}
-
-/** Resultado de um agente, para a próxima etapa. */
-interface AgentOutput {
-  text: string;
-  files: DirectLineAttachment[];
-  /** Metadados para o log de fluxo (sem conteúdo). */
-  meta?: { elapsedMs: number; model?: string; via?: string; fallback: boolean; usage?: Usage };
-}
-
-interface IncomingAttachment {
-  name: string;
-  mime: string;
-  data: string; // base64
-}
-
-interface EditorContext {
-  label: string;
-  fileName: string;
-  language: string;
-  text: string;
-}
-
-interface RunInput {
-  text: string;
-  files: DirectLineAttachment[];
-  /** Os arquivos vieram da resposta de outra etapa (não do usuário). */
-  forwarded?: boolean;
-}
-
-const MIME_BY_EXT: Record<string, string> = {
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.txt': 'text/plain', '.log': 'text/plain',
-  '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json', '.xml': 'application/xml',
-  '.yaml': 'text/yaml', '.yml': 'text/yaml',
-  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-};
-
-export function mimeFor(name: string, given?: string): string {
-  if (given && given !== 'application/octet-stream') return given;
-  const ext = path.extname(name).toLowerCase();
-  return MIME_BY_EXT[ext] ?? (/\.(tf|tfvars|hcl|ps1|sh|py|ts|js|cs|sql|bicep|kql|ini|conf)$/i.test(name) ? 'text/plain' : 'application/octet-stream');
-}
-
-const newId = () => globalThis.crypto.randomUUID();
-
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   readonly store: AgentStore;
   private readonly webviews = new Set<vscode.Webview>();
   private panel?: vscode.WebviewPanel;
-  private clients = new Map<string, AgentClient>();
+  /** Sessões dos agentes (provedor + alternativas). */
+  private readonly agentClients: AgentClients;
+  /** Arquivos enviados pelos agentes. */
+  private readonly botFiles: BotFileStore;
   private abort?: AbortController;
   private busy = false;
   private generation = 0;
@@ -166,7 +70,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.store = new AgentStore(tracked, ctx.secrets, newId);
     this.profile = new ProfileManager(ctx, this.store, log, {
       onApplied: async () => {
-        this.resetAllClients();
+        this.agentClients.resetAll();
         await this.notify();
       },
       askMissingSecrets: (providers) => this.askMissingSecrets(providers),
@@ -174,6 +78,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.messages = ctx.workspaceState.get<StoredMessage[]>(HISTORY_KEY, []);
     this.restoredNoticePending = this.messages.length > 0;
     this.tracker = new EditorTracker();
+    this.agentClients = new AgentClients(this.store, this.log);
+    this.botFiles = new BotFileStore(ctx.globalStorageUri, this.log, (m) => this.post(m));
     this.aiServer = new ServerManager({
       config: () => {
         const cfg = vscode.workspace.getConfiguration('orquestrador');
@@ -228,7 +134,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private attach(webview: vscode.Webview): void {
     const media = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
     webview.options = { enableScripts: true, localResourceRoots: [media] };
-    webview.html = this.html(webview);
+    webview.html = chatHtml(webview, this.ctx.extensionUri);
     this.webviews.add(webview);
     webview.onDidReceiveMessage((m) => this.onMessage(m, webview).catch((e) => this.log.error(`erro no handler: ${errMsg(e)}`)));
   }
@@ -243,20 +149,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.server.stop();
     this.aiServer.dispose();
     this.abort?.abort();
-    this.clients.forEach((c) => c.dispose());
+    this.agentClients.resetAll();
     this.tracker.dispose();
   }
 
   async onSecretChanged(key: string): Promise<void> {
     const prov = this.store.providers().find((p) => secretKeyFor(p.id) === key);
-    if (prov) this.resetClientsOf(prov.id);
+    if (prov) this.agentClients.resetOf(prov.id);
     this.profile.onSecretsChanged();
     await this.notify();
   }
 
   onConfigChanged(): void {
     this.log.info('configuração alterada: os agentes abrem novas conversas');
-    this.resetAllClients();
+    this.agentClients.resetAll();
     this.profile.scheduleWrite();
   }
 
@@ -271,8 +177,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   async newChat(): Promise<void> {
     this.generation++;
     this.abort?.abort();
-    this.resetAllClients();
-    this.deleteFilesOf(this.messages);
+    this.agentClients.resetAll();
+    this.botFiles.deleteOf(this.messages);
     this.messages = [];
     this.inputs.clear();
     this.restoredNoticePending = false;
@@ -391,7 +297,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const p = await this.pickProvider('Apagar a chave de qual provedor?');
     if (!p) return;
     await this.store.deleteSecret(p.id);
-    this.resetClientsOf(p.id);
+    this.agentClients.resetOf(p.id);
     vscode.window.showInformationMessage(`Orquestrador: chave de "${p.name}" apagada.`);
   }
 
@@ -433,11 +339,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'applyAnswer':
         return this.applyAnswer(String(m.messageId ?? ''));
       case 'openBotFile':
-        return this.openBotFile(String(m.messageId ?? ''), Number(m.index));
+        return this.botFiles.open(this.messages.find((x) => x.id === String(m.messageId ?? '')), Number(m.index), (url) => this.openLink(url));
       case 'saveBotFile':
-        return this.saveBotFile(String(m.messageId ?? ''), Number(m.index));
+        return this.botFiles.save(this.messages.find((x) => x.id === String(m.messageId ?? '')), Number(m.index));
       case 'saveAllBotFiles':
-        return this.saveAllBotFiles(String(m.messageId ?? ''));
+        return this.botFiles.saveAll(this.messages.find((x) => x.id === String(m.messageId ?? '')));
       case 'pickFiles':
         return this.pickFiles();
       case 'dropUris':
@@ -619,7 +525,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: 'partial', groupId, agentId: agent.id, stage, html: r.html });
     };
     try {
-      const client = this.getClient(agent);
+      const client = this.agentClients.get(agent);
       const r = await client.send(
         input.text,
         input.files,
@@ -670,7 +576,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.add({ id: newId(), role: 'notice', groupId, agentId: agent.id, stage, text: 'Tempo limite atingido: resposta parcial.', time: Date.now() });
       }
       const botId = newId();
-      const files = r.files?.length ? await this.storeFiles(botId, r.files) : undefined;
+      const files = r.files?.length ? await this.botFiles.store(botId, r.files) : undefined;
       if (gen !== this.generation) return undefined;
       await this.add({
         id: botId,
@@ -724,7 +630,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         unsupported: ['Anexo não suportado', msg, false],
       };
       const [title, detail, retry] = map[e.kind] ?? ['Erro', msg, true];
-      if (e.kind === 'auth' && prov) this.resetClientsOf(prov.id);
+      if (e.kind === 'auth' && prov) this.agentClients.resetOf(prov.id);
       await this.add({ ...base, id: newId(), role: 'error', errorTitle: title, text: detail, retry });
       return;
     }
@@ -888,7 +794,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'saveAgent': {
         const isNew = !p.agent?.id;
         const a = await this.store.save(p.agent ?? {});
-        this.resetClient(a.id);
+        this.agentClients.reset(a.id);
         this.log.info(`agente ${isNew ? 'criado' : 'atualizado'}: ${a.name} (provedor ${this.store.providerOf(a)?.name ?? '?'})`);
         await this.notify();
         return a;
@@ -896,7 +802,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'saveProvider': {
         const isNew = !p.provider?.id;
         const prov = await this.store.saveProvider(p.provider ?? {});
-        this.resetClientsOf(prov.id);
+        this.agentClients.resetOf(prov.id);
         this.log.info(`provedor ${isNew ? 'criado' : 'atualizado'}: ${prov.name} (${prov.kind})`);
         await this.notify();
         return prov;
@@ -905,7 +811,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const prov = this.store.provider(String(p.id));
         if (!prov) throw new Error('Provedor não encontrado.');
         await this.store.removeProvider(prov.id);
-        this.resetClientsOf(prov.id);
+        this.agentClients.resetOf(prov.id);
         this.log.info(`provedor removido: ${prov.name}`);
         await this.notify();
         return true;
@@ -913,7 +819,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'testProvider': {
         const prov = this.store.provider(String(p.id));
         if (!prov) throw new Error('Provedor não encontrado.');
-        const api = this.makeProvider(prov);
+        const api = this.agentClients.makeProvider(prov);
         try {
           return { ok: true, text: await api.testConnection(prov.defaultModel) };
         } catch (e) {
@@ -925,7 +831,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'listModels': {
         const prov = this.store.provider(String(p.id));
         if (!prov) throw new Error('Provedor não encontrado.');
-        const api = this.makeProvider(prov);
+        const api = this.agentClients.makeProvider(prov);
         try {
           return { ok: true, models: await api.listModels() };
         } catch (e) {
@@ -935,7 +841,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
       }
       case 'deleteAgent':
-        this.resetClient(String(p.id));
+        this.agentClients.reset(String(p.id));
         await this.store.remove(String(p.id));
         await this.notify();
         return true;
@@ -949,7 +855,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const prov = this.keyTarget(String(p.id));
         if (!prov) throw new Error('Provedor não encontrado.');
         await this.store.deleteSecret(prov.id);
-        this.resetClientsOf(prov.id);
+        this.agentClients.resetOf(prov.id);
         this.log.info(`chave removida de ${prov.name}`);
         await this.notify();
         return this.configState();
@@ -995,7 +901,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const a = this.store.get(String(p.id));
         if (!a) throw new Error('Agente não encontrado.');
         try {
-          return { ok: true, text: await this.makeClient(a).testConnection() };
+          return { ok: true, text: await this.agentClients.make(a).testConnection() };
         } catch (e) {
           return { ok: false, text: errMsg(e) };
         }
@@ -1058,7 +964,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       const isNew = !input.id;
       const agent = await this.store.save(input);
-      this.resetClient(agent.id);
+      this.agentClients.reset(agent.id);
       const prov = this.store.providerOf(agent);
       this.log.info(`agente ${isNew ? 'criado' : 'atualizado'}: ${agent.name} (provedor ${prov?.name ?? '?'})`);
       await this.notify();
@@ -1074,8 +980,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!a) return;
     const ok = await vscode.window.showWarningMessage(`Remover o agente "${a.name}"? O provedor e a chave dele continuam cadastrados.`, { modal: true }, 'Remover');
     if (ok !== 'Remover') return;
-    this.resetClient(id);
-    this.clients.delete(id);
+    this.agentClients.reset(id);
     await this.store.remove(id);
     this.log.info(`agente removido: ${a.name}`);
     await this.notify();
@@ -1103,7 +1008,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       { location: vscode.ProgressLocation.Notification, title: `Orquestrador: testando a chave de "${a.name}"…` },
       async () => {
         try {
-          const api = this.makeProvider(a, secret);
+          const api = this.agentClients.makeProvider(a, secret);
           try {
             await api.testConnection(a.defaultModel);
           } finally {
@@ -1127,7 +1032,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
     await this.store.setSecret(a.id, secret);
-    this.resetClientsOf(a.id);
+    this.agentClients.resetOf(a.id);
     this.log.info(`segredo definido para ${a.name}${tested !== undefined ? ' (teste falhou, salvo mesmo assim)' : ' (teste ok)'}`);
     await this.notify();
     this.post({ type: 'toast', text: `Chave de "${a.name}" salva no cofre do sistema.` });
@@ -1150,7 +1055,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!a) return;
     this.post({ type: 'agentTest', id, status: 'running' });
     try {
-      const msg = await this.makeClient(a).testConnection();
+      const msg = await this.agentClients.make(a).testConnection();
       this.post({ type: 'agentTest', id, status: 'ok', text: msg });
     } catch (e) {
       this.post({ type: 'agentTest', id, status: 'fail', text: errMsg(e) });
@@ -1222,169 +1127,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   // ------------------------------------------------------------ arquivos enviados pelo agente
 
   /** Pasta (fora do workspace) onde ficam os arquivos de uma resposta. */
-  private filesDir(messageId: string): vscode.Uri {
-    return vscode.Uri.joinPath(this.ctx.globalStorageUri, 'bot-files', messageId);
-  }
-
-  /** Grava os arquivos da resposta em disco e devolve o que vai para o histórico e para a próxima etapa. */
-  private async storeFiles(messageId: string, files: BotFile[]): Promise<{ stored: StoredFile[]; forward: DirectLineAttachment[] }> {
-    const stored: StoredFile[] = [];
-    const forward: DirectLineAttachment[] = [];
-    const used = new Set<string>();
-    const dir = this.filesDir(messageId);
-    let dirReady = false;
-    for (const f of files) {
-      let name = sanitizeFileName(f.name);
-      for (let i = 2; used.has(name.toLowerCase()); i++) {
-        const dot = f.name.lastIndexOf('.');
-        name = sanitizeFileName(dot > 0 ? `${f.name.slice(0, dot)} (${i})${f.name.slice(dot)}` : `${f.name} (${i})`);
-      }
-      used.add(name.toLowerCase());
-      const mime = botFileMime(name, f.mime, f.data);
-      const sf: StoredFile = { name, mime, saved: false, ...(f.url ? { url: f.url } : {}) };
-      if (f.data) {
-        sf.size = f.data.byteLength;
-        try {
-          if (!dirReady) await vscode.workspace.fs.createDirectory(dir);
-          dirReady = true;
-          await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, name), f.data);
-          sf.saved = true;
-          forward.push({ name, mime, data: f.data });
-        } catch (e) {
-          sf.error = 'não foi possível gravar o arquivo';
-          this.log.warn(`falha ao gravar arquivo do agente: ${errMsg(e)}`);
-        }
-      } else {
-        sf.error = f.error ?? 'não foi baixado';
-      }
-      stored.push(sf);
-    }
-    return { stored, forward };
-  }
-
   /** Botão "Vibing": aplica no projeto os arquivos da resposta, com a prévia do VS Code. */
   private async applyAnswer(messageId: string): Promise<void> {
     const msg = this.messages.find((x) => x.id === messageId && x.role === 'bot');
     if (!msg) return;
     const files = (msg.files ?? [])
       .filter((f) => f.saved)
-      .map((f) => ({ name: f.name, mime: f.mime, uri: vscode.Uri.joinPath(this.filesDir(msg.id), f.name) }));
+      .map((f) => ({ name: f.name, mime: f.mime, uri: this.botFiles.uriOf(msg.id, f.name) }));
     try {
       const r = await applyAnswer({ text: msg.text, files, agentName: msg.agentName ?? 'o agente' }, (ev) => this.log.info(ev));
       this.post({ type: 'toast', level: r.level, text: r.message });
     } catch (e) {
       this.log.warn(`vibing: falha (${errMsg(e)})`);
       this.post({ type: 'toast', level: 'warn', text: `Não foi possível aplicar: ${errMsg(e)}` });
-    }
-  }
-
-  private botFile(messageId: string, index: number): { file: StoredFile; uri: vscode.Uri } | undefined {
-    const msg = this.messages.find((x) => x.id === messageId);
-    const file = Number.isInteger(index) ? msg?.files?.[index] : undefined;
-    if (!msg || !file) return undefined;
-    return { file, uri: vscode.Uri.joinPath(this.filesDir(msg.id), file.name) };
-  }
-
-  private async exists(uri: vscode.Uri): Promise<boolean> {
-    try {
-      await vscode.workspace.fs.stat(uri);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private async openBotFile(messageId: string, index: number): Promise<void> {
-    const f = this.botFile(messageId, index);
-    if (!f) return;
-    if (!f.file.saved) {
-      if (f.file.url) return this.openLink(f.file.url);
-      this.post({ type: 'toast', level: 'warn', text: `${f.file.name}: ${f.file.error ?? 'arquivo indisponível'}.` });
-      return;
-    }
-    if (!(await this.exists(f.uri))) {
-      this.post({ type: 'toast', level: 'warn', text: `${f.file.name} não está mais disponível. Peça a resposta de novo.` });
-      return;
-    }
-    await vscode.commands.executeCommand('vscode.open', f.uri, { preview: true });
-  }
-
-  private defaultSaveFolder(): vscode.Uri {
-    return vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
-  }
-
-  private async saveBotFile(messageId: string, index: number): Promise<void> {
-    const f = this.botFile(messageId, index);
-    if (!f || !f.file.saved) return;
-    if (!(await this.exists(f.uri))) {
-      this.post({ type: 'toast', level: 'warn', text: `${f.file.name} não está mais disponível. Peça a resposta de novo.` });
-      return;
-    }
-    const dest = await vscode.window.showSaveDialog({
-      defaultUri: vscode.Uri.joinPath(this.defaultSaveFolder(), f.file.name),
-      saveLabel: 'Salvar',
-      title: `Salvar ${f.file.name}`,
-    });
-    if (!dest) return;
-    await vscode.workspace.fs.writeFile(dest, await vscode.workspace.fs.readFile(f.uri));
-    this.log.info('arquivo do agente salvo');
-    this.post({ type: 'toast', level: 'info', text: `${f.file.name} salvo.` });
-  }
-
-  private async saveAllBotFiles(messageId: string): Promise<void> {
-    const msg = this.messages.find((x) => x.id === messageId);
-    const files = (msg?.files ?? []).filter((f) => f.saved);
-    if (!msg || !files.length) return;
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      defaultUri: this.defaultSaveFolder(),
-      openLabel: 'Salvar aqui',
-      title: `Salvar ${files.length} arquivo(s) da resposta`,
-    });
-    const folder = picked?.[0];
-    if (!folder) return;
-    const src = this.filesDir(msg.id);
-    const existing: string[] = [];
-    for (const f of files) if (await this.exists(vscode.Uri.joinPath(folder, f.name))) existing.push(f.name);
-    let skip = new Set<string>();
-    if (existing.length) {
-      const list = existing.length > 4 ? `${existing.slice(0, 4).join(', ')} e mais ${existing.length - 4}` : existing.join(', ');
-      const choice = await vscode.window.showWarningMessage(
-        `Já existe${existing.length > 1 ? 'm' : ''} nesta pasta: ${list}.`,
-        { modal: true },
-        'Substituir',
-        'Manter os existentes',
-      );
-      if (!choice) return;
-      if (choice !== 'Substituir') skip = new Set(existing);
-    }
-    let saved = 0;
-    const missing: string[] = [];
-    for (const f of files) {
-      if (skip.has(f.name)) continue;
-      const from = vscode.Uri.joinPath(src, f.name);
-      try {
-        await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, f.name), await vscode.workspace.fs.readFile(from));
-        saved++;
-      } catch (e) {
-        missing.push(f.name);
-        this.log.warn(`falha ao salvar arquivo do agente: ${errMsg(e)}`);
-      }
-    }
-    const folderName = path.basename(folder.fsPath) || folder.fsPath;
-    const parts = [`${saved} arquivo(s) salvo(s) em ${folderName}`];
-    if (skip.size) parts.push(`${skip.size} mantido(s)`);
-    if (missing.length) parts.push(`falharam: ${missing.join(', ')}`);
-    this.post({ type: 'toast', level: missing.length ? 'warn' : 'info', text: parts.join(' · ') + '.' });
-  }
-
-  /** Apaga do disco os arquivos de mensagens que saíram do histórico. */
-  private deleteFilesOf(msgs: StoredMessage[]): void {
-    for (const m of msgs) {
-      if (!m.files?.some((f) => f.saved)) continue;
-      void Promise.resolve(vscode.workspace.fs.delete(this.filesDir(m.id), { recursive: true, useTrash: false })).catch(() => undefined);
     }
   }
 
@@ -1439,87 +1194,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   // ------------------------------------------------------------ clientes e estado
 
-  /** Adapter do provedor. `secret` testa uma chave candidata sem salvá-la. */
-  private makeProvider(p: ProviderConfig, secret?: string, logName = p.name): AIProvider {
-    const cfg = vscode.workspace.getConfiguration('orquestrador');
-    return createProvider(p, {
-      getSecret: async () => (secret !== undefined ? secret : this.store.getSecret(p.id)),
-      logger: (ev: string) => this.log.info(`[${logName}] ${ev}`),
-      timeoutSeconds: this.timeoutSeconds(),
-      idleSeconds: Math.max(0.2, cfg.get<number>('idleSeconds', 5)),
-      defaultUserId: cfg.get<string>('userId', 'vscode-user') || 'vscode-user',
-    });
-  }
-
-  private timeoutSeconds(): number {
-    return Math.max(10, vscode.workspace.getConfiguration('orquestrador').get<number>('timeoutSeconds', 180));
-  }
-
-  /**
-   * Sessão do agente: o provedor principal e, se houver, as alternativas (fallback),
-   * todas com o mesmo histórico, prompt de sistema e parâmetros.
-   */
-  private makeClient(a: AgentConfig): AgentClient {
-    const p = this.store.providerOf(a);
-    if (!p) throw new DirectLineError(`O agente "${a.name}" está sem provedor. Escolha um em Agentes.`, 'http');
-    const logger = (ev: string) => this.log.info(`[${a.name}] ${ev}`);
-    const history: ChatMessage[] = [];
-    // Leitura do projeto (opcional, por agente): só com pasta aberta no VS Code.
-    const roots = (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name, dir: f.uri.fsPath }));
-    const tools = a.tools && roots.length ? createWorkspaceTools(roots) : undefined;
-    const link = (prov: ProviderConfig, model: string | undefined): ChainLink => {
-      const m = prov.kind === 'directline' ? undefined : model || prov.defaultModel;
-      return {
-        label: m ? `${prov.name} · ${m}` : prov.name,
-        make: () =>
-          new ChatSession(this.makeProvider(prov, undefined, a.name), {
-            model: m,
-            systemPrompt: a.systemPrompt,
-            temperature: a.temperature,
-            maxTokens: a.maxTokens,
-            stream: prov.stream !== false,
-            timeoutSeconds: this.timeoutSeconds(),
-            logger,
-            history,
-            ...(tools && prov.kind !== 'directline' ? { tools } : {}),
-          }),
-      };
-    };
-    const chain = [link(p, a.model)];
-    for (const f of a.fallbacks ?? []) {
-      const fp = this.store.provider(f.providerId);
-      if (fp) chain.push(link(fp, f.model));
-    }
-    return new FallbackClient(chain, logger);
-  }
-
-  private getClient(a: AgentConfig): AgentClient {
-    let c = this.clients.get(a.id);
-    if (!c) {
-      c = this.makeClient(a);
-      this.clients.set(a.id, c);
-    }
-    return c;
-  }
-
-  private resetClient(id: string): void {
-    this.clients.get(id)?.dispose();
-    this.clients.delete(id);
-  }
-
-  /** Descarta as sessões dos agentes que usam o provedor. */
-  private resetClientsOf(providerId: string): void {
-    for (const a of this.store.list()) if (a.providerId === providerId) this.resetClient(a.id);
-  }
-
-  private resetAllClients(): void {
-    this.clients.forEach((c) => c.dispose());
-    this.clients.clear();
-  }
-
   private async add(msg: StoredMessage): Promise<void> {
     this.messages.push(msg);
-    if (this.messages.length > MAX_HISTORY) this.deleteFilesOf(this.messages.splice(0, this.messages.length - MAX_HISTORY));
+    if (this.messages.length > MAX_HISTORY) this.botFiles.deleteOf(this.messages.splice(0, this.messages.length - MAX_HISTORY));
     this.post({ type: 'append', message: toView(msg) });
     await this.persist();
   }
@@ -1575,71 +1252,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private post(msg: unknown): void {
     for (const w of this.webviews) void w.postMessage(msg);
   }
-
-  private html(webview: vscode.Webview): string {
-    const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
-    const uri = (f: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.ctx.extensionUri, 'media', f));
-    const csp = [
-      "default-src 'none'",
-      `img-src ${webview.cspSource} data: blob:`,
-      `style-src ${webview.cspSource}`,
-      `font-src ${webview.cspSource}`,
-      `script-src 'nonce-${nonce}'`,
-    ].join('; ');
-    return `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="${uri('chat.css')}">
-<title>Orquestrador</title>
-</head>
-<body>
-<div id="app"></div>
-<script nonce="${nonce}" src="${uri('chat.js')}"></script>
-</body>
-</html>`;
-  }
 }
 
-interface ViewMessage extends StoredMessage {
-  html?: string;
-  specialists?: string[];
-  codeBlocks?: CodeBlock[];
-  /** Arquivos que o botão "Vibing" aplicaria (0 = sem botão). */
-  applicable?: number;
-}
-
-function toView(m: StoredMessage): ViewMessage {
-  if (m.role !== 'bot') return m;
-  const { body, specialists } = extractSpecialists(m.text);
-  const { html, codeBlocks } = renderMarkdown(body);
-  const applicable = countApplicable(m.text, m.files?.filter((f) => f.saved) ?? []);
-  return { ...m, html, specialists, codeBlocks, ...(applicable ? { applicable } : {}) };
-}
-
-/** MIME de um arquivo do agente: o informado, a extensão ou, sem nenhum dos dois, texto se o conteúdo for UTF-8 sem NUL. */
-export function botFileMime(name: string, given: string, data?: Uint8Array): string {
-  const m = mimeFor(name, given);
-  if (m !== 'application/octet-stream' || !data) return m;
-  const sample = data.subarray(0, 8192);
-  if (sample.includes(0)) return m;
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: true });
-    return 'text/plain';
-  } catch {
-    return m;
-  }
-}
 
 function preview(code: string): string {
   const lines = code.split('\n');
   const head = lines.slice(0, 8).map((l) => (l.length > 90 ? l.slice(0, 90) + '…' : l));
   return head.join('\n') + (lines.length > 8 ? `\n… (+${lines.length - 8} linhas)` : '');
-}
-
-/** Mensagem de erro para tela/log, sem nada que pareça chave. */
-function errMsg(e: unknown): string {
-  return redactSecrets(e instanceof Error ? e.message : String(e));
 }
