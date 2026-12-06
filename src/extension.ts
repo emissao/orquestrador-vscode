@@ -44,6 +44,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const r = provider.stopAiServer();
       void (r.stopped ? vscode.window.showInformationMessage(`Orquestrador: ${r.message}`) : vscode.window.showWarningMessage(`Orquestrador: ${r.message}`));
     }),
+    vscode.commands.registerCommand('orquestrador.syncPush', () => runSyncCommand(provider, 'syncPush')),
+    vscode.commands.registerCommand('orquestrador.syncPull', () => runSyncCommand(provider, 'syncPull')),
     vscode.commands.registerCommand('orquestrador.serverToggle', () => toggleServer(provider)),
     vscode.window.onDidCloseTerminal((t) => provider.aiServer.terminalClosed(t)),
     vscode.commands.registerCommand('orquestrador.showLog', () => log.show()),
@@ -168,4 +170,13 @@ function serverStatusBar(provider: ChatViewProvider): vscode.Disposable & { refr
 
 export function deactivate(): void {
   /* recursos liberados via context.subscriptions */
+}
+
+async function runSyncCommand(provider: { runSync(m: 'syncPush' | 'syncPull'): Promise<string | undefined> }, m: 'syncPush' | 'syncPull'): Promise<void> {
+  try {
+    const msg = await provider.runSync(m);
+    if (msg) void vscode.window.showInformationMessage(`Orquestrador: ${msg}`);
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Orquestrador: ${e instanceof Error ? e.message : 'falha na sincronização'}`);
+  }
 }

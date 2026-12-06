@@ -7,7 +7,9 @@ import { KIND_LABEL } from './providers/config';
 import type { ServedBy } from './providers/fallback';
 import { acceptsAttachment } from './providers/types';
 import { extractSpecialists, renderMarkdown } from './markdown';
-import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
+import { ProfileError, SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './profile';
+import { GitHubSync } from './sync/githubSync';
+import { SyncError } from './sync/githubClient';
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
 import { ServerManager, StartResult } from './serverManager';
@@ -51,6 +53,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   readonly aiServer: ServerManager;
   private readonly server: ConfigServer;
   readonly profile: ProfileManager;
+  /** Sincronizar com um repositório privado do GitHub (opcional; chaves cifradas). */
+  readonly sync: GitHubSync;
 
   constructor(
     private readonly ctx: vscode.ExtensionContext,
@@ -75,6 +79,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       },
       askMissingSecrets: (providers) => this.askMissingSecrets(providers),
     });
+    this.sync = new GitHubSync(ctx, this.profile, log);
     this.messages = ctx.workspaceState.get<StoredMessage[]>(HISTORY_KEY, []);
     this.restoredNoticePending = this.messages.length > 0;
     this.tracker = new EditorTracker();
@@ -287,6 +292,20 @@ ${command}` : command }, 'Rodar');
   }
 
   /** Para o servidor de IA (só se foi o Orquestrador que o iniciou). */
+  /** Ações de sincronização com o GitHub; erros viram mensagem (sem token, senha ou chaves). */
+  async runSync(method: 'syncPush' | 'syncPull' | 'syncPassphrase' | 'syncForget'): Promise<string | undefined> {
+    try {
+      if (method === 'syncPush') return await this.sync.push();
+      if (method === 'syncPull') return await this.sync.pull();
+      if (method === 'syncPassphrase') return await this.sync.changePassphrase();
+      return await this.sync.forget();
+    } catch (e) {
+      const msg = e instanceof SyncError || e instanceof ProfileError ? e.message : 'Falha na sincronização com o GitHub.';
+      this.log.warn(`sincronização: ${e instanceof SyncError ? e.code : 'erro'}`);
+      throw new Error(msg);
+    }
+  }
+
   /** Adapter do provedor do agente (usado pelo autocomplete). undefined se o agente estiver sem provedor. */
   providerForAgent(a: AgentConfig) {
     const p = this.store.providerOf(a);
@@ -800,6 +819,7 @@ ${command}` : command }, 'Rodar');
     );
     return {
       profile: await this.profile.status(),
+      sync: await this.sync.status(),
       providers,
       agents: await this.agentsView(),
       flows: this.store.flows(),
@@ -926,6 +946,13 @@ ${command}` : command }, 'Rodar');
       case 'setIncludeSecrets': {
         const r = await this.profile.setIncludeSecrets(!!p.on);
         return { ...r, state: await this.configState() };
+      }
+      case 'syncPush':
+      case 'syncPull':
+      case 'syncPassphrase':
+      case 'syncForget': {
+        const message = await this.runSync(method);
+        return { message, state: await this.configState() };
       }
       case 'revealProfile':
         await this.profile.reveal();

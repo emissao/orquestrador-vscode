@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -147,6 +147,18 @@
         "command": "orquestrador.showLog",
         "title": "Mostrar log",
         "category": "Orquestrador"
+      },
+      {
+        "command": "orquestrador.syncPush",
+        "title": "Sincronizar: enviar configuração para o GitHub (privado)",
+        "category": "Orquestrador",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "orquestrador.syncPull",
+        "title": "Sincronizar: baixar configuração do GitHub",
+        "category": "Orquestrador",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -314,6 +326,11 @@
           "minimum": 32,
           "maximum": 4096,
           "description": "Contexto do projeto: quanto conteúdo de arquivos (KB) entra no retrato enviado aos agentes. A árvore de arquivos vai sempre."
+        },
+        "orquestrador.sync.repo": {
+          "type": "string",
+          "default": "",
+          "description": "Repositório PRIVADO do GitHub (dono/nome) para sincronizar a configuração. As chaves vão cifradas com a sua senha de sincronização."
         }
       }
     }

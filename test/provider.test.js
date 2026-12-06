@@ -940,3 +940,22 @@ test('rótulo dos passos: mostra caminho/termo, nunca conteúdo', () => {
   assert.doesNotMatch(w, /SEGREDO/);
   assert.equal(toolStepLabel('read_file', 'não é json'), 'Lendo arquivo');
 });
+
+test('sincronização: exporta chaves à parte e importa de volta (chaves só no cofre, profile sem chaves)', async () => {
+  const { p } = await setup([DL(), GPT()]);
+  const dir = process.env.ORQUESTRADOR_PROFILE_DIR;
+  const out = await p.profile.exportForSync();
+  assert.equal(out.profile.includeSecrets, false);
+  assert.equal(out.profile.secrets, undefined);
+  assert.ok(Object.keys(out.secrets).length >= 1);
+  const [provId, key] = Object.entries(out.secrets)[0];
+  const renamed = { ...out.profile, agents: out.profile.agents.map((a) => ({ ...a, name: `${a.name} (nuvem)` })) };
+  await p.store.setSecret(provId, 'outra-chave-local-0000');
+  await p.profile.importFromSync(renamed, out.secrets);
+  assert.ok(p.store.list().every((a) => a.name.endsWith('(nuvem)')));
+  assert.equal(await p.store.getSecret(provId), key);
+  await p.profile.flush();
+  const raw = fs.readFileSync(path.join(dir, 'profile.json'), 'utf8');
+  assert.ok(!raw.includes(key));
+  assert.match(raw, /\(nuvem\)/);
+});

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.6.0 — 2026-12-06
+
+### Novidades
+- **Sincronizar com o GitHub** (Preferências, ou comandos "Sincronizar: enviar/baixar"): guarda provedores, agentes, fluxos, preferências e chaves num repositório **privado** da sua conta (criado na primeira vez; repositório público é recusado). Login pela conta do GitHub do próprio VS Code.
+- As chaves vão **cifradas** (AES-256-GCM, senha derivada com scrypt). A senha fica só no SecretStorage de cada computador; nem o token, nem a senha, nem as chaves aparecem em logs ou mensagens.
+- Aviso antes de sobrescrever quando outro computador enviou depois; "Trocar senha" recifra; "Desligar" esquece o repositório só neste computador.
+
 ## 3.5.0 — 2026-12-06
 
 ### Novidades
