@@ -5,7 +5,7 @@
  */
 import { DirectLineError } from '../directline';
 import { base64, finishOnError, Http, HttpAuth, IMAGE_NOTE, readSse, splitFiles, withTimeout } from './http';
-import type { AIProvider, ChatMessage, ChatOptions, ChatResult, ModelInfo, ProviderKind, Usage } from './types';
+import type { AIProvider, ChatMessage, ChatOptions, ChatResult, ModelInfo, ProviderKind, ToolCall, Usage } from './types';
 
 export interface OpenAICompatibleOptions {
   /** URL base (.../v1) ou a URL completa de chat/completions (ex.: Azure com api-version). */
@@ -18,7 +18,11 @@ export interface OpenAICompatibleOptions {
 }
 
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
-type Msg = { role: 'system' | 'user' | 'assistant'; content: string | Part[] };
+type WireToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
+type Msg =
+  | { role: 'system' | 'user'; content: string | Part[] }
+  | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
 
 export class OpenAICompatibleProvider implements AIProvider {
   readonly kind: ProviderKind = 'openai-compatible';
@@ -68,11 +72,16 @@ export class OpenAICompatibleProvider implements AIProvider {
     if (opts.temperature !== undefined) body.temperature = opts.temperature;
     if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     if (stream && this.usageInStream) body.stream_options = { include_usage: true };
+    if (opts.tools?.length) {
+      body.tools = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    }
 
     const { signal, cleanup, timedOut } = withTimeout(opts.signal, opts.timeoutSeconds * 1000);
     let acc = '';
     let usage: Usage | undefined;
     let model: string | undefined;
+    // Pedidos de ferramenta chegam em pedaços (por índice) no streaming.
+    const calls: Array<{ id: string; name: string; arguments: string }> = [];
     try {
       let res: Response;
       try {
@@ -87,7 +96,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       if (ctype.includes('text/event-stream')) {
         await readSse(res, (data) => {
           if (data === '[DONE]') return;
-          let j: { model?: string; usage?: unknown; choices?: Array<{ delta?: { content?: unknown } }> };
+          let j: { model?: string; usage?: unknown; choices?: Array<{ delta?: { content?: unknown; tool_calls?: StreamToolDelta[] } }> };
           try {
             j = JSON.parse(data);
           } catch {
@@ -95,6 +104,13 @@ export class OpenAICompatibleProvider implements AIProvider {
           }
           if (j.model) model = j.model;
           if (j.usage) usage = parseUsage(j.usage);
+          for (const tc of j.choices?.[0]?.delta?.tool_calls ?? []) {
+            const k = typeof tc.index === 'number' ? tc.index : calls.length;
+            const c = (calls[k] ??= { id: '', name: '', arguments: '' });
+            if (tc.id) c.id = tc.id;
+            if (tc.function?.name) c.name += tc.function.name;
+            if (tc.function?.arguments) c.arguments += tc.function.arguments;
+          }
           const delta = j.choices?.[0]?.delta?.content;
           if (typeof delta === 'string' && delta) {
             acc += delta;
@@ -102,8 +118,15 @@ export class OpenAICompatibleProvider implements AIProvider {
           }
         });
       } else {
-        const j = (await res.json()) as { model?: string; usage?: unknown; choices?: Array<{ message?: { content?: unknown } }> };
+        const j = (await res.json()) as {
+          model?: string;
+          usage?: unknown;
+          choices?: Array<{ message?: { content?: unknown; tool_calls?: WireToolCall[] } }>;
+        };
         acc = contentToText(j.choices?.[0]?.message?.content);
+        for (const tc of j.choices?.[0]?.message?.tool_calls ?? []) {
+          calls.push({ id: tc.id, name: tc.function?.name ?? '', arguments: tc.function?.arguments ?? '' });
+        }
         model = j.model;
         if (j.usage) usage = parseUsage(j.usage);
       }
@@ -113,6 +136,8 @@ export class OpenAICompatibleProvider implements AIProvider {
     } finally {
       cleanup();
     }
+    const toolCalls: ToolCall[] = calls.filter((c) => c && c.name).map((c, i) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || '{}' }));
+    if (toolCalls.length) return { text: acc, endedBy: 'complete', usage, model, toolCalls };
     if (!acc.trim()) throw new DirectLineError('A API respondeu sem texto.', 'http');
     return { text: acc, endedBy: 'complete', usage, model };
   }
@@ -141,8 +166,19 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 }
 
+type StreamToolDelta = { index?: number; id?: string; function?: { name?: string; arguments?: string } };
+
 function toWire(m: ChatMessage): Msg {
-  if (m.role !== 'user') return { role: m.role, content: m.content };
+  if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId ?? '', content: m.content };
+  if (m.role === 'assistant') {
+    if (!m.toolCalls?.length) return { role: 'assistant', content: m.content };
+    return {
+      role: 'assistant',
+      content: m.content || null,
+      tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })),
+    };
+  }
+  if (m.role === 'system') return { role: 'system', content: m.content };
   const { text, images } = splitFiles(m);
   const parts: Part[] = [];
   for (let i = 0; i < (m.omittedImages ?? 0); i++) parts.push({ type: 'text', text: IMAGE_NOTE });

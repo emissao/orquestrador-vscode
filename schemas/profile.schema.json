@@ -71,6 +71,7 @@
           "systemPrompt": { "type": "string" },
           "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
           "maxTokens": { "type": "integer", "minimum": 1 },
+          "tools": { "type": "boolean", "description": "Pode ler o projeto (listar, ler e buscar arquivos, só leitura). Só APIs de modelo; o modelo precisa aceitar ferramentas." },
           "fallbacks": {
             "type": "array",
             "maxItems": 3,

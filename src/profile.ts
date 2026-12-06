@@ -231,7 +231,7 @@ function validateAgent(a: Record<string, unknown>, where: string, providers: Pro
   const color = typeof a.color === 'number' && Number.isInteger(a.color) && a.color >= 0 ? a.color % 8 : 0;
   const model = prov.kind !== 'directline' ? str(a.model).trim() : '';
   const systemPrompt = prov.kind !== 'directline' ? str(a.systemPrompt).trim() : '';
-  let extras: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks'>;
+  let extras: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'>;
   try {
     extras = normalizeAgentExtras(a, { providerId: prov.id, model: model || undefined, kind: prov.kind }, providers);
   } catch (e) {
@@ -363,7 +363,7 @@ Se o arquivo ficar inválido, a extensão avisa e não grava nada até ele ser c
 | \`updatedAt\` | Data/hora da última gravação (ISO 8601). |
 | \`settings\` | Preferências: \`endpoint\`, \`userId\`, \`timeoutSeconds\`, \`idleSeconds\`, \`discardGreeting\`, \`chainPrompt\`, \`typingAnimation\`, \`configPort\`. |
 | \`providers\` | Provedores de IA (onde conectar): \`id\`, \`name\`, \`kind\` (\`"openai-compatible"\`, \`"ollama"\`, \`"anthropic"\` ou \`"directline"\`), \`baseUrl\`. Opcionais: \`auth\` (\`"bearer"\`, \`"api-key"\`, \`"none"\`), \`defaultModel\`, \`headers\` (sem chaves), \`stream\`. Direct Line: \`userId\`, \`discardGreeting\`. |
-| \`agents\` | Agentes: \`id\`, \`name\`, \`color\` (0–7), \`providerId\` e, fora do Direct Line, \`model\` (vazio = padrão do provedor), \`systemPrompt\`, \`temperature\` (0–2) e \`maxTokens\`. \`fallbacks\`: até 3 alternativas \`{ "providerId", "model" }\`, usadas em ordem se o principal falhar por tempo, rede, 429 ou 5xx. |
+| \`agents\` | Agentes: \`id\`, \`name\`, \`color\` (0–7), \`providerId\` e, fora do Direct Line, \`model\` (vazio = padrão do provedor), \`systemPrompt\`, \`temperature\` (0–2) e \`maxTokens\`. \`fallbacks\`: até 3 alternativas \`{ "providerId", "model" }\`, usadas em ordem se o principal falhar por tempo, rede, 429 ou 5xx. \`tools\`: \`true\` deixa o agente ler o projeto (listar, ler e buscar arquivos, só leitura). |
 | \`flows\` | Fluxos: \`id\`, \`name\`, \`description\`, \`stages\` (cada etapa: \`name\` único, \`agentIds\` e \`prompt\` opcional com \`{{input}}\`, \`{{previous.output}}\`, \`{{steps.NOME.output}}\`). |
 | \`selection\` | O que está selecionado no chat: \`ids\`, \`mode\` (\`"parallel"\` ou \`"chain"\`), \`flowId\`. |
 | \`includeSecrets\` | \`false\` (padrão): as chaves ficam só no cofre do sistema de cada computador. |

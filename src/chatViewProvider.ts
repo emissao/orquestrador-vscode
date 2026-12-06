@@ -12,6 +12,7 @@ import { SETTINGS_KEYS, maskSecret, redactSecrets, validateSecret } from './prof
 import { ProfileManager } from './profileManager';
 import { buildProjectSnapshot } from './projectContext';
 import { ServerManager, StartResult } from './serverManager';
+import { createWorkspaceTools } from './workspaceTools';
 import { defaultStepName, renderTemplate, StepOutput, TemplateContext } from './flowTemplate';
 import { ConfigServer, configHtml } from './configServer';
 import { extractSpecialists, renderMarkdown, CodeBlock } from './markdown';
@@ -68,6 +69,8 @@ interface StoredMessage {
   /** bot: quem respondeu (provedor · modelo) e uso de tokens, quando a API informa. */
   via?: string;
   usage?: Usage;
+  /** Consultas ao projeto feitas pelo agente (resumos, sem conteúdo). */
+  tools?: string[];
 }
 
 interface StoredFile {
@@ -604,6 +607,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const started = Date.now();
     this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'running', start: started });
 
+    const toolUses: string[] = [];
     let lastPartial = 0;
     let pendingPartial: NodeJS.Timeout | undefined;
     const sendPartial = (t: string) => {
@@ -618,6 +622,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         input.files,
         {
           onTyping: () => this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'typing' }),
+          onTool: (summary) => {
+            toolUses.push(summary);
+            this.post({ type: 'slotStatus', groupId, agentId: agent.id, stage, status: 'tool', detail: summary });
+          },
           onPartial: (t) => {
             const now = Date.now();
             clearTimeout(pendingPartial);
@@ -676,6 +684,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         ...(files ? { files: files.stored } : {}),
         ...(servedBy && this.store.providerOf(agent)?.kind !== 'directline' ? { via: servedBy.label } : {}),
         ...(r.usage ? { usage: r.usage } : {}),
+        ...(toolUses.length ? { tools: toolUses } : {}),
       });
       return {
         text: r.text,
@@ -1436,6 +1445,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!p) throw new DirectLineError(`O agente "${a.name}" está sem provedor. Escolha um em Agentes.`, 'http');
     const logger = (ev: string) => this.log.info(`[${a.name}] ${ev}`);
     const history: ChatMessage[] = [];
+    // Leitura do projeto (opcional, por agente): só com pasta aberta no VS Code.
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name, dir: f.uri.fsPath }));
+    const tools = a.tools && roots.length ? createWorkspaceTools(roots) : undefined;
     const link = (prov: ProviderConfig, model: string | undefined): ChainLink => {
       const m = prov.kind === 'directline' ? undefined : model || prov.defaultModel;
       return {
@@ -1450,6 +1462,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             timeoutSeconds: this.timeoutSeconds(),
             logger,
             history,
+            ...(tools && prov.kind !== 'directline' ? { tools } : {}),
           }),
       };
     };

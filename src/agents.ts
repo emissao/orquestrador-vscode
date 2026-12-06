@@ -26,6 +26,8 @@ export interface AgentConfig {
   maxTokens?: number;
   /** Alternativas, em ordem, se o principal falhar por tempo, rede, 429 ou 5xx. */
   fallbacks?: AgentFallback[];
+  /** Pode ler o projeto (listar, ler e buscar arquivos, só leitura). Desligado por padrão; só APIs de modelo. */
+  tools?: boolean;
 }
 
 export interface AgentFallback {
@@ -41,11 +43,12 @@ export const MAX_FALLBACKS = 3;
  * Lança Error com mensagem para o usuário (sem valores sensíveis).
  */
 export function normalizeAgentExtras(
-  input: { temperature?: unknown; maxTokens?: unknown; fallbacks?: unknown },
+  input: { temperature?: unknown; maxTokens?: unknown; fallbacks?: unknown; tools?: unknown },
   primary: { providerId: string; model?: string; kind: string },
   providers: ProviderConfig[],
-): Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks'> {
-  const out: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks'> = {};
+): Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'> {
+  const out: Pick<AgentConfig, 'temperature' | 'maxTokens' | 'fallbacks' | 'tools'> = {};
+  if (primary.kind !== 'directline' && (input.tools === true || input.tools === 'true')) out.tools = true;
   const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : typeof v === 'number' ? v : Number(String(v).replace(',', '.')));
   if (primary.kind !== 'directline') {
     const t = num(input.temperature);
@@ -127,6 +130,8 @@ export interface Flow {
 export interface SendCallbacks extends DLCallbacks {
   /** Texto acumulado até agora (streaming). */
   onPartial?: (text: string) => void;
+  /** O agente usou uma ferramenta (resumo curto, sem conteúdo). */
+  onTool?: (summary: string) => void;
 }
 
 export interface AgentResult {

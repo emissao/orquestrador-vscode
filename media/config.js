@@ -384,9 +384,10 @@
             systemPrompt: a.systemPrompt || '',
             temperature: a.temperature ?? '',
             maxTokens: a.maxTokens ?? '',
+            tools: !!a.tools,
             fallbacks: (a.fallbacks || []).map((f) => ({ providerId: f.providerId, model: f.model || '' })),
           }
-        : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '', temperature: '', maxTokens: '', fallbacks: [] },
+        : { name: '', providerId: providerId || (first && first.id) || '', model: '', systemPrompt: '', temperature: '', maxTokens: '', tools: false, fallbacks: [] },
     };
     render();
     setTimeout(() => {
@@ -474,6 +475,17 @@
           { class: 'row2' },
           field('Temperatura (opcional)', h('input', { type: 'number', min: '0', max: '2', step: '0.1', value: d.temperature, placeholder: 'padrão da API', oninput: set('temperature') }), '0 = mais previsível · 1 = mais criativo.'),
           field('Máximo de tokens (opcional)', h('input', { type: 'number', min: '1', step: '1', value: d.maxTokens, placeholder: p.kind === 'anthropic' ? '4096' : 'padrão da API', oninput: set('maxTokens') }), 'Limite do tamanho da resposta.'),
+        ),
+        h(
+          'label',
+          { class: 'check' },
+          h('input', { type: 'checkbox', checked: !!d.tools, onchange: (e) => (d.tools = e.target.checked) }),
+          'Pode ler o projeto (listar, ler e buscar arquivos)',
+        ),
+        h(
+          'span',
+          { class: 'hint' },
+          'Só leitura, dentro da pasta aberta no VS Code; arquivos de segredo (.env, chaves, tfstate…) nunca são lidos. O modelo precisa aceitar ferramentas: se não aceitar, o agente responde normalmente, sem ler.',
         ),
       );
     } else if (p) {

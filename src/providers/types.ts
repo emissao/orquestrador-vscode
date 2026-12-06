@@ -11,8 +11,12 @@ export type ProviderKind = 'openai-compatible' | 'ollama' | 'anthropic' | 'direc
 export type AuthMode = 'bearer' | 'api-key' | 'none';
 
 export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** Assistente pedindo ferramentas (o texto pode vir vazio). */
+  toolCalls?: ToolCall[];
+  /** Resultado de ferramenta (role 'tool'): a qual pedido responde. */
+  toolCallId?: string;
   /** Anexos da mensagem do usuário (imagens e textos; Direct Line aceita qualquer tipo). */
   files?: DirectLineAttachment[];
   /** Quantas imagens foram enviadas antes e já não vão de novo (histórico). */
@@ -32,6 +36,23 @@ export interface ChatOptions {
   onTyping?: () => void;
   onMessage?: (m: BotMessage) => void;
   onReconnect?: (reason: string) => void;
+  /** Ferramentas oferecidas ao modelo nesta chamada (só APIs de modelo). */
+  tools?: ToolSpec[];
+}
+
+/** Ferramenta no formato neutro (vira "function" na OpenAI e "tool" na Anthropic). */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  /** JSON Schema dos argumentos. */
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** JSON dos argumentos, como o modelo mandou. */
+  arguments: string;
 }
 
 export interface Usage {
@@ -49,6 +70,8 @@ export interface ChatResult {
   files?: BotFile[];
   messages?: BotMessage[];
   reconnected?: boolean;
+  /** O modelo pediu ferramentas: a sessão executa e chama de novo. */
+  toolCalls?: ToolCall[];
 }
 
 export interface ModelInfo {

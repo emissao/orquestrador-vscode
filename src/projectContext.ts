@@ -245,6 +245,17 @@ export function isSecretFile(rel: string): boolean {
   return SECRET_FILE.some((r) => r.test(rel.replace(/\\/g, '/')));
 }
 
+/** Arquivos do projeto (relativos, com /): git ls-files ou varredura sem pastas de dependência/build. */
+export async function listProjectFiles(dir: string): Promise<{ files: string[]; source: 'git' | 'scan' }> {
+  const git = await gitFiles(dir);
+  return git ? { files: git, source: 'git' } : { files: await scan(dir), source: 'scan' };
+}
+
+/** Binário ou gerado (lockfile, .min.js, .map): não vale ler como texto. */
+export function isBinaryOrGenerated(rel: string): boolean {
+  return BINARY_EXT.test(rel) || GENERATED.test(rel);
+}
+
 /** Arquivos rastreados + não rastreados e não ignorados. undefined se não for repositório git. */
 function gitFiles(dir: string): Promise<string[] | undefined> {
   return new Promise((resolve) => {

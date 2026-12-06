@@ -13,6 +13,10 @@
   - Respeita o `.gitignore` (via git; sem git, ignora pastas de dependência e build).
   - Nunca lê arquivos de segredo (`.env`, chaves e certificados, `*.tfstate`, `terraform.tfvars`, `local.settings.json`, `.npmrc`…): eles aparecem só pelo nome. Valores com cara de credencial nos outros arquivos viram `[oculto]`.
   - Binários e arquivos gerados (lockfiles, `.min.js`, `.map`) ficam só na árvore. O tamanho é limitado por `orquestrador.projectContextMaxKB` (padrão 400 KB).
+- **Agente que lê o projeto** (opcional, por agente: *Pode ler o projeto*): agentes de API ganham três ferramentas **só de leitura**: listar, ler e buscar arquivos da pasta aberta no VS Code. O agente decide o que consultar (até 8 rodadas por pergunta) e o chat mostra o que ele está lendo e, abaixo da resposta, quantas consultas fez.
+  - Mesmas proteções do contexto do projeto: respeita o `.gitignore`, nunca lê arquivos de segredo, mascara valores com cara de credencial e não sai da pasta do projeto (nem por `..` nem por link simbólico).
+  - Funciona com OpenAI-compatible (incl. OmniRoute e Ollama) e Anthropic. Se o modelo não aceitar ferramentas, o agente responde normalmente, sem ler, e o log registra.
+  - Desligado por padrão: agentes existentes continuam exatamente como antes.
 
 - **Parâmetros por agente**: temperatura e máximo de tokens, além das instruções do sistema.
 - **Alternativas (fallback)**: até 3 provedor + modelo por agente, usados em ordem quando o principal falha por tempo esgotado, rede, limite de uso (429) ou erro do servidor (5xx). Chave errada ou modelo inexistente não trocam de alternativa. O chat avisa quando quem respondeu foi uma alternativa, e o log registra cada troca.

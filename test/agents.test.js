@@ -188,3 +188,12 @@ test('parâmetros e alternativas do agente', async () => {
   await s.remove(a.id);
   await assert.rejects(s.removeProvider(p.id), /alternativa de: B/);
 });
+
+test('leitura do projeto (tools): desligada por padrão, só para APIs de modelo', async () => {
+  const { s } = store();
+  const p = await s.saveProvider(OPENAI);
+  const dlp = await s.saveProvider({ name: 'Copilot', kind: 'directline', baseUrl: 'https://directline.botframework.com/v3/directline' });
+  assert.equal((await s.save({ name: 'Padrão', providerId: p.id })).tools, undefined);
+  assert.equal((await s.save({ name: 'Leitor', providerId: p.id, tools: true })).tools, true);
+  assert.equal((await s.save({ name: 'Bot', providerId: dlp.id, tools: true })).tools, undefined, 'Direct Line não usa ferramentas');
+});

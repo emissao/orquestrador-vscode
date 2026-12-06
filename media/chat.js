@@ -152,15 +152,18 @@
   function answerMeta(m) {
     const u = m.usage || {};
     const total = u.totalTokens || (u.inputTokens || 0) + (u.outputTokens || 0);
-    if (!m.via && !total) return null;
+    const tools = m.tools || [];
+    if (!m.via && !total && !tools.length) return null;
     const parts = [];
     if (m.via) parts.push(m.via);
+    if (tools.length) parts.push(`${tools.length} consulta(s) ao projeto`);
     if (total) parts.push(`${fmtInt(total)} tokens`);
     const el = h('div', 'answer-meta', parts.join(' · '));
     const tip = [];
     if (m.via) tip.push(`Respondido por: ${m.via}`);
     if (u.inputTokens !== undefined) tip.push(`Entrada: ${fmtInt(u.inputTokens)} tokens`);
     if (u.outputTokens !== undefined) tip.push(`Saída: ${fmtInt(u.outputTokens)} tokens`);
+    if (tools.length) tip.push('Consultas ao projeto:', ...tools.map((t) => `• ${t}`));
     el.title = tip.join('\n');
     return el;
   }
@@ -1141,6 +1144,12 @@
           updateSlotStatus(slot, 'running', m.start || Date.now());
         } else if (m.status === 'typing') {
           if (slot.dataset.status !== 'streaming') updateSlotStatus(slot, 'typing');
+        } else if (m.status === 'tool') {
+          // O agente está lendo o projeto: mostra o que ele consultou, sem mudar o estado do slot.
+          if (slot.dataset.status === 'streaming') updateSlotStatus(slot, 'running');
+          const label = slot.querySelector('.wait-label');
+          if (label) label.textContent = `Consultando o projeto: ${m.detail || ''}`;
+          slot.querySelectorAll('.md.partial').forEach((x) => x.remove());
         } else updateSlotStatus(slot, m.status);
         break;
       }
