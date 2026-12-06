@@ -54,28 +54,36 @@ O segredo é como uma senha que deixa a extensão conversar com o seu agente.
 > ⚠️ Trate o segredo como uma senha: não mande por e-mail nem cole em documentos.
 > Vai usar só OpenAI ou Ollama? Pule este passo.
 
-## Passo 4 — Cadastrar o agente na extensão
+## Passo 4 — Cadastrar o provedor e o agente
 
-1. Clique no **ícone do Orquestrador** na barra da esquerda.
-2. Clique em **Adicionar agente**. Abre a tela de configuração.
-3. Escolha o tipo **Copilot Studio**.
-4. Em **Nome**, escreva como quer chamar o agente (ex.: `Orquestrador`).
-5. Não mexa no **Endpoint**. Clique em **Adicionar agente**.
-6. Uma caixa de senha aparece **no topo do VS Code**. Cole o segredo (`Ctrl+V`) e aperte **Enter**. A extensão testa o segredo antes de salvar.
-7. No cartão do agente, clique em **Testar**.
+Primeiro você diz **onde** a IA está (provedor). Depois cria **quem** responde (agente).
 
-✅ **Deu certo se** aparecer **"Conectado"** em verde. O segredo aparece no cartão **mascarado** (só o começo e o fim).
+**A) Provedor**
+1. Clique no **ícone do Orquestrador** na barra da esquerda e depois na **engrenagem** ⚙️.
+2. Vá na aba **Provedores** e clique em **Novo provedor**.
+3. Escolha o tipo **Copilot Studio**. Dê um nome (ex.: `Copilot`). Não mexa na URL.
+4. Marque **Criar também um agente com este nome** e clique em **Salvar**.
+5. Uma caixa de senha aparece **no topo do VS Code**. Cole o segredo (`Ctrl+V`) e aperte **Enter**. A extensão testa antes de salvar.
+
+**B) Agente**
+1. Se marcou a caixa do item 4, o agente já foi criado. Senão: aba **Agentes** → **Novo agente** → escolha o provedor.
+2. No cartão do agente, clique em **Testar**.
+
+✅ **Deu certo se** aparecer **"Conectado"** em verde.
 
 <details>
-<summary><b>Quer cadastrar OpenAI, Azure OpenAI ou Ollama?</b> (clique para abrir)</summary>
+<summary><b>Quer usar OpenAI, Azure OpenAI, Anthropic, Ollama…?</b> (clique para abrir)</summary>
 
-1. Na tela de configuração, clique em **Novo agente** e escolha **API HTTP**.
-2. Clique num dos atalhos: **OpenAI**, **Azure OpenAI**, **Ollama (local)** ou **LM Studio (local)**. Os campos se preenchem sozinhos.
-3. Confira o **Modelo** (ex.: `gpt-4o-mini`; no Azure é o nome do seu *deployment*; no Ollama, `llama3.1`).
-4. Clique em **Adicionar agente** e cole a **chave da API** na caixa que aparece no topo do VS Code. (Ollama e LM Studio não pedem chave.)
+1. Aba **Provedores** → **Novo provedor** → clique num dos atalhos (**OpenAI**, **Azure**, **Anthropic**, **Ollama**, **OpenRouter**…). A URL se preenche sozinha.
+2. Salve e cole a **chave da API** na caixa do topo do VS Code. (Ollama e LM Studio não pedem chave.)
+3. Aba **Agentes** → **Novo agente** → escolha esse provedor → clique em **Buscar modelos** e escolha um.
+4. Opcional:
+   - **Instruções do sistema**: como o agente deve se comportar (ex.: *"Você é especialista em Terraform. Responda em português."*).
+   - **Temperatura** e **máximo de tokens**.
+   - **Alternativas**: outro provedor/modelo usado se o principal cair ou estourar limite.
 5. Clique em **Testar**.
 
-Opcional: em **Instruções do sistema** você pode escrever como o agente deve se comportar, por exemplo *"Você é especialista em Terraform. Responda em português."*
+Um provedor serve para vários agentes: a chave é cadastrada uma vez só.
 </details>
 
 <details>
@@ -124,7 +132,11 @@ Um fluxo é uma "receita" que você monta uma vez e reutiliza. Exemplo: *o Orque
 4. Clique em **Nova etapa** e coloque os agentes da etapa seguinte.
    - Agentes na **mesma etapa** respondem ao mesmo tempo.
    - Cada etapa recebe a pergunta original **e** as respostas da etapa anterior.
-   - Quer dar uma ordem específica para a etapa? Abra **Instrução** dentro dela e escreva, por exemplo, *"Revise a resposta abaixo procurando falhas de segurança: {resposta}"*.
+   - Dê um **nome** para a etapa clicando no título dela (ex.: `pesquisa`). Sem nome, ela se chama `etapa1`, `etapa2`…
+   - Quer dar uma ordem específica? Abra **Instrução** e escreva, por exemplo: *"Revise procurando falhas de segurança: {{previous.output}}"*. Os botões embaixo da caixa inserem as variáveis para você:
+     - `{{input}}` = a pergunta do usuário
+     - `{{previous.output}}` = a resposta da etapa anterior
+     - `{{steps.pesquisa.output}}` = a resposta de uma etapa anterior pelo nome
 5. Clique em **Salvar e usar no chat**.
 
 ✅ No chat, o fluxo aparece **destacado** ao lado dos agentes. Para voltar a usar só os agentes, clique de novo no fluxo.
@@ -161,7 +173,7 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 | Mandar o arquivo que estou editando | Clique no botão **`</>`** ao lado do clipe. Se tiver texto selecionado, vai só a seleção. |
 | Copiar código ou a resposta | Botões **Copiar**, **Copiar código** e **Copiar resposta**. |
 | Guardar os arquivos que o agente mandou | Na lista abaixo da resposta: **Abrir**, **Salvar** ou **Salvar todos**. |
-| Ver, copiar, trocar ou apagar uma chave | Na configuração, no cartão do agente, ao lado da chave mascarada: 👁 **Mostrar** (30 s), **Copiar**, ✏️ **Trocar**, 🗑️ **Remover**. |
+| Ver, copiar, trocar ou apagar uma chave | Aba **Provedores**, ao lado da chave mascarada: 👁 **Mostrar** (30 s), **Copiar**, ✏️ **Trocar**, 🗑️ **Remover**. |
 | Abrir a pasta do profile | Configuração → **Preferências** → **Abrir pasta**. |
 | Começar do zero | Botão **`+`** no topo do chat (**Nova conversa**). |
 | Configurar pelo navegador | Na tela de configuração, **Abrir no navegador**. Abre em `http://127.0.0.1:47615`, só no seu computador. |
@@ -171,17 +183,22 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 | O que aparece | O que fazer |
 |---|---|
 | O ícone não aparece | `Ctrl+Shift+P` → **Reload Window**. |
-| **Segredo recusado** / **Chave recusada** | O segredo pode ter sido trocado no Copilot Studio. Copie de novo (Passo 3) e, na configuração, clique no **lápis** ✏️ ao lado da chave do agente. |
+| **Segredo recusado** / **Chave recusada** | O segredo pode ter sido trocado no Copilot Studio. Copie de novo (Passo 3) e, na aba **Provedores**, clique no **lápis** ✏️ ao lado da chave. |
 | "O teste com a nova chave falhou" | A chave antiga continua valendo. Confira se copiou a chave inteira. Só use **Salvar mesmo assim** se tiver certeza (por exemplo, sem internet no momento). |
 | **Mostrar** a chave está apagado | Por segurança, a chave só aparece na configuração aberta **dentro do VS Code**, não no navegador. **Copiar** funciona nos dois. |
 | **Profile com problema** em Preferências | O `profile.json` está com erro (a mensagem diz a linha) ou a pasta sumiu. Corrija o arquivo ou aponte para outra pasta: enquanto isso a extensão não grava nada nele. |
-| "Falta a chave de …" depois de carregar um profile | Normal: as chaves não vão no profile. Clique em **Informar agora** e cole cada uma. |
+| "Falta a chave de …" depois de carregar um profile | Normal: as chaves não vão no profile. Clique em **Informar agora** e cole a chave de cada provedor. |
 | Um arquivo do agente aparece com aviso e **Abrir link** | O download falhou (o motivo aparece ao lado). **Abrir link** tenta pelo navegador. |
 | Quero editar ou apagar um agente/fluxo | Na configuração, use o **lápis** ✏️ ou a **lixeira** 🗑️ no canto de cima do cartão. |
 | **Sem conexão** | Confira internet, VPN e proxy da empresa. |
 | **Sem resposta** depois de muito tempo | Clique em **Tentar de novo**. Se o agente for lento mesmo, aumente o **Tempo máximo** em **Preferências**. |
 | Arrastar arquivo não funciona | Segure **Shift** enquanto solta o arquivo no chat. |
 | A extensão perguntou de novo antes de digitar | Você mudou de arquivo ou de linha depois do "sim". É de propósito. |
+| **Defina a chave do provedor** | Aba **Provedores** → clique no provedor → cole a chave. |
+| A bolinha **○ IA** na barra de baixo | O OmniRoute (ou seu servidor) está fora do ar. Clique nela para iniciar, ou inicie como você já faz. |
+| "Respondido pela alternativa…" | O provedor principal falhou (limite, fora do ar) e outro respondeu. Nada a fazer; veja o log se acontecer sempre. |
+| O agente não leu o projeto | O modelo não aceita ferramentas, ou nenhuma pasta está aberta no VS Code. Ele responde normalmente mesmo assim. |
+| O botão **⚡ Vibing** não aparece | A resposta não disse o caminho dos arquivos. Peça: *"mande o arquivo inteiro com o caminho antes do bloco"*. |
 | Anexo recusado num agente HTTP | Agentes HTTP aceitam só imagens e arquivos de texto. PDF e Word funcionam com o Copilot Studio. |
 
 Ainda com problema? `Ctrl+Shift+P` → **Orquestrador: Mostrar log**. O log mostra o que aconteceu, sem expor suas mensagens nem senhas.
@@ -200,7 +217,7 @@ Sim. Depois de instalada, a extensão aparece em **qualquer pasta que você abri
 
 | O quê | Onde fica |
 |---|---|
-| Agentes, fluxos e preferências | Iguais em **todos** os projetos, salvos no **profile** (`C:\Users\<você>\.orquestrador\profile.json`). |
+| Provedores, agentes, fluxos e preferências | Iguais em **todos** os projetos, salvos no **profile** (`C:\Users\<você>\.orquestrador\profile.json`). |
 | Segredos e chaves | Guardados **uma vez só**, no cofre do Windows. |
 | Histórico do chat | **Separado por projeto**: cada pasta tem a sua conversa (não vai no profile). |
 
@@ -213,7 +230,7 @@ Toda a configuração fica numa pasta de **profile** (por padrão `C:\Users\<voc
 1. Copie a pasta do profile para o outro computador (pendrive, rede, OneDrive…).
 2. Lá, instale o `.vsix`, abra a configuração (engrenagem no chat, ou `Ctrl+Shift+P` → **Orquestrador: Preferências e profile**) e vá em **Preferências** → **Caminho do profile**.
 3. Aponte para a pasta copiada (**Escolher…**) e clique em **Carregar**. Confirme.
-4. A extensão pede a chave de cada agente. As chaves não vão no profile, a menos que você tenha ligado **Incluir chaves de API no profile**.
+4. A extensão pede a chave de cada provedor. As chaves não vão no profile, a menos que você tenha ligado **Incluir chaves de API no profile**.
 
 Enquanto a extensão estiver apontada para uma pasta, o que você muda na tela é gravado no `profile.json`, e o que muda no arquivo (à mão ou por sincronização) é carregado. Se o caminho não existir ou o arquivo estiver inválido, a extensão mostra o erro e não grava nada. Se a pasta não tiver `profile.json`, ela pergunta se deve criar um ali com a configuração atual.
 
@@ -223,7 +240,7 @@ Quer as chaves no profile também? Em **Preferências**, ligue **Incluir chaves 
 
 - **Atualizar:** baixe o `.vsix` novo em **[Releases](../../releases/latest)** e repita o **Passo 2**. Seus agentes, fluxos, segredos e o profile continuam lá.
 - **Qual versão eu tenho?** `Ctrl+Shift+X` → procure **Orquestrador**: o número aparece ao lado do nome.
-- **Desinstalar:** `Ctrl+Shift+X` → procure **Orquestrador** → engrenagem → **Uninstall**. Para apagar os segredos antes, use **Remover** ao lado da chave de cada agente (ou `Ctrl+Shift+P` → **Orquestrador: Apagar segredo/chave de um agente**). A pasta do profile (`C:\Users\<você>\.orquestrador`) não é apagada: guarde-a para reinstalar depois ou apague à mão.
+- **Desinstalar:** `Ctrl+Shift+X` → procure **Orquestrador** → engrenagem → **Uninstall**. Para apagar os segredos antes, use **Remover** ao lado da chave de cada provedor (ou `Ctrl+Shift+P` → **Orquestrador: Apagar a chave de um provedor**). A pasta do profile (`C:\Users\<você>\.orquestrador`) não é apagada: guarde-a para reinstalar depois ou apague à mão.
 
 ---
 
