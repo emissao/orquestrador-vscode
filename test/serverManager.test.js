@@ -102,3 +102,16 @@ test('dispose ao sair: o servidor continua rodando', async () => {
   m.dispose();
   assert.equal(terms[0].disposed, false);
 });
+
+test('instalar e iniciar: instalação roda antes do comando, no mesmo terminal; sem pedir, só o comando', async () => {
+  const { m, health, terms } = make({ setupCommand: 'npm install -g omniroute' });
+  setTimeout(() => ((health.ok = true), (health.down = false)), 30);
+  const r = await m.start(true);
+  assert.equal(r.outcome, 'started');
+  assert.equal(terms[0].command, 'npm install -g omniroute; omniroute serve --port 20128');
+  const b = make({ setupCommand: 'npm install -g omniroute' });
+  void b.m.start();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(b.terms[0].command, 'omniroute serve --port 20128');
+  b.m.stop();
+});

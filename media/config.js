@@ -1472,7 +1472,7 @@
   }
 
   function renderServerBox(s, dirty) {
-    const start = async () => {
+    const start = async (withSetup) => {
       try {
         // Salva o comando editado antes de rodar.
         if (settingsDirty) {
@@ -1480,7 +1480,7 @@
           settingsDraft = null;
           settingsDirty = false;
         }
-        const r = await api('startServer');
+        const r = await api('startServer', { setup: withSetup === true });
         if (r.message) toast(r.message, r.started ? undefined : 'error');
         refresh();
       } catch (e) {
@@ -1528,6 +1528,13 @@
       h(
         'label',
         { class: 'field' },
+        h('span', { class: 'label' }, 'Instalação (opcional)'),
+        h('input', { value: s.serverSetupCommand || '', placeholder: 'npm install -g omniroute', spellcheck: 'false', oninput: (e) => ((s.serverSetupCommand = e.target.value), dirty()) }),
+        h('span', { class: 'hint' }, 'Roda antes do comando acima pelo botão "Instalar e iniciar" (primeira vez ou para atualizar). Precisa do Node.js instalado.'),
+      ),
+      h(
+        'label',
+        { class: 'field' },
         h('span', { class: 'label' }, 'Pasta (opcional)'),
         h('input', { value: s.serverCwd || '', placeholder: 'vazio = pasta do workspace', spellcheck: 'false', oninput: (e) => ((s.serverCwd = e.target.value), dirty()) }),
       ),
@@ -1541,7 +1548,8 @@
       h(
         'div',
         { class: 'profile-actions' },
-        h('button', { class: 'btn primary', onclick: start, disabled: srv.state === 'online' || srv.state === 'starting' }, icon('play'), 'Iniciar no terminal'),
+        h('button', { class: 'btn primary', onclick: () => start(false), disabled: srv.state === 'online' || srv.state === 'starting' }, icon('play'), 'Iniciar no terminal'),
+        s.serverSetupCommand ? h('button', { class: 'btn', onclick: () => start(true), disabled: srv.state === 'online' || srv.state === 'starting', title: 'Roda a instalação e depois inicia o servidor' }, icon('play'), 'Instalar e iniciar') : null,
         srv.owned ? h('button', { class: 'btn', onclick: stop }, 'Parar') : null,
         h('button', { class: 'btn ghost', onclick: check, title: 'Verificar agora' }, icon('refresh'), 'Verificar'),
       ),

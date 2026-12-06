@@ -13,6 +13,8 @@ export type ServerState = 'unknown' | 'offline' | 'starting' | 'online';
 
 export interface ServerConfig {
   command: string;
+  /** Opcional: instala/prepara o que o servidor precisa (roda antes do comando, no mesmo terminal). */
+  setupCommand?: string;
   cwd: string;
   healthUrl: string;
   startTimeoutSeconds: number;
@@ -88,24 +90,26 @@ export class ServerManager {
   }
 
   /** Inicia (se preciso) e espera ficar online. Chamadas simultâneas compartilham a mesma espera. */
-  start(): Promise<StartResult> {
+  start(withSetup = false): Promise<StartResult> {
     if (this.waiting) return this.waiting;
-    this.waiting = this.doStart().finally(() => (this.waiting = undefined));
+    this.waiting = this.doStart(withSetup).finally(() => (this.waiting = undefined));
     return this.waiting;
   }
 
   /** Inicia sem esperar ficar online: devolve assim que o comando foi enviado (ou se já estava online). */
-  async launch(): Promise<StartResult> {
+  async launch(withSetup = false): Promise<StartResult> {
     const cfg = this.deps.config();
     if (!cfg.command.trim()) return { outcome: 'nocommand', message: 'Defina o comando do servidor em Preferências → Servidor de IA.' };
     if (await this.check()) return { outcome: 'already', message: 'O servidor já está rodando: nenhuma instância nova foi aberta.' };
-    void this.start();
-    return { outcome: 'started', message: 'Iniciando o servidor no terminal "Orquestrador · servidor"…' };
+    void this.start(withSetup);
+    return { outcome: 'started', message: withSetup ? 'Instalando e iniciando o servidor no terminal "Orquestrador · servidor"…' : 'Iniciando o servidor no terminal "Orquestrador · servidor"…' };
   }
 
-  private async doStart(): Promise<StartResult> {
+  private async doStart(withSetup: boolean): Promise<StartResult> {
     const cfg = this.deps.config();
-    const command = cfg.command.trim();
+    const setup = withSetup ? (cfg.setupCommand ?? '').trim() : '';
+    // `;` funciona no PowerShell (5 e 7), no cmd não; no bash/zsh também.
+    const command = cfg.command.trim() && setup ? `${setup}; ${cfg.command.trim()}` : cfg.command.trim();
     if (!command) return { outcome: 'nocommand', message: 'Defina o comando do servidor em Preferências → Servidor de IA.' };
     if (await this.check()) return { outcome: 'already', message: 'O servidor já está rodando: nenhuma instância nova foi aberta.' };
     // Um terminal nosso ainda aberto (servidor caído ou iniciando): fecha antes de abrir outro.

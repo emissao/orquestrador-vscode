@@ -25,6 +25,7 @@ export const SETTINGS_TYPES = {
   configPort: 'number',
   projectContextMaxKB: 'number',
   serverStartCommand: 'string',
+  serverSetupCommand: 'string',
   serverCwd: 'string',
   serverHealthUrl: 'string',
   serverStartTimeoutSeconds: 'number',

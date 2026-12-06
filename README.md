@@ -91,7 +91,7 @@ Um provedor serve para vários agentes: a chave é cadastrada uma vez só.
 
 O Orquestrador **não substitui nem para** o OmniRoute: ele só conversa com a API dele, como qualquer outro programa.
 
-1. Deixe o OmniRoute rodando como você já faz (porta `20128`).
+1. Deixe o OmniRoute rodando como você já faz (porta `20128`). **Ainda não tem?** Em **Configurações → Preferências → Servidor de IA**, clique em **Instalar e iniciar**: o VS Code abre um terminal, instala (`npm install -g omniroute`, precisa do [Node.js](https://nodejs.org)) e liga o servidor. Das próximas vezes, use só **Iniciar no terminal**.
 2. Na aba **Provedores** já existe um provedor **OmniRoute** (`http://localhost:20128/v1`). Clique nele e cole a chave do OmniRoute.
 3. Na aba **Agentes**, crie um agente, escolha o provedor **OmniRoute** e clique em **Buscar modelos**: os seus combos aparecem primeiro. Escolha um.
 4. Clique em **Testar**.

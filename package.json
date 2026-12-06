@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -253,6 +253,11 @@
           "type": "string",
           "default": "omniroute serve --no-open --no-tray --port 20128",
           "description": "Comando do botão \"Iniciar servidor\": roda num terminal do VS Code (ex.: o OmniRoute ou o script omniroute-up)."
+        },
+        "orquestrador.serverSetupCommand": {
+          "type": "string",
+          "default": "npm install -g omniroute",
+          "description": "Comando de instalação do botão \"Instalar e iniciar\": roda uma vez antes do comando do servidor, no mesmo terminal."
         },
         "orquestrador.serverCwd": {
           "type": "string",
