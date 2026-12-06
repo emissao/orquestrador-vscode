@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {

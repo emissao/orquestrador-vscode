@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1 — 2026-12-06
+
+### Melhorias
+- Cartão do agente mostra **em uso** e **lê o projeto**; fluxo mostra o nome das etapas; status do servidor de IA no topo da configuração.
+- Fechar o VS Code nunca derruba o servidor de IA (OmniRoute).
+
 ## 3.0.0 — 5 de dezembro de 2026
 
 ### Novidades
