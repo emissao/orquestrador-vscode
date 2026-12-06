@@ -16,7 +16,7 @@
   nav.id = 'portal-nav';
   nav.innerHTML =
     '<strong class="pn-brand">Orquestrador</strong>' +
-    '<nav><a class="pn-tab on" href="/chat">Chat</a><a class="pn-tab" id="pn-config" href="/">Configuração</a></nav>' +
+    '<nav class="seg-nav" aria-label="Seção"><a class="on" href="/chat" aria-current="page">Chat</a><a id="pn-config" href="/">Configuração</a></nav>' +
     '<span class="pn-spacer"></span><span class="pn-conn"><i></i><span>Conectando…</span></span>';
   document.body.insertBefore(nav, document.body.firstChild);
   // A página de configuração exige o token na URL (ela mesma tira da barra de endereço).

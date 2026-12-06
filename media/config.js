@@ -217,7 +217,6 @@
       );
     } else {
       // Portal: o chat do Orquestrador também roda aqui no navegador.
-      right.append(h('a', { class: 'btn primary', href: '/chat', title: 'O mesmo chat do VS Code, aqui no navegador' }, icon('chat'), 'Abrir o chat'));
       const srv = state.aiServer;
       if (srv && srv.state !== 'unknown') {
         const label = { online: 'IA online', starting: 'IA iniciando…', offline: 'IA offline' }[srv.state] || '';
@@ -231,6 +230,15 @@
       'header',
       { class: 'header' },
       h('div', { class: 'brand' }, logo, h('div', {}, h('strong', {}, 'Orquestrador'), h('small', {}, 'Agentes, provedores, fluxos e preferências'))),
+      // Portal: alterna entre o chat (mesmo do VS Code) e esta configuração.
+      IN_VSCODE
+        ? null
+        : h(
+            'nav',
+            { class: 'seg-nav', 'aria-label': 'Seção' },
+            h('a', { href: '/chat', title: 'O mesmo chat do VS Code, aqui no navegador' }, 'Chat'),
+            h('a', { class: 'on', href: '#', 'aria-current': 'page', onclick: (e) => e.preventDefault() }, 'Configuração'),
+          ),
       h(
         'nav',
         { class: 'tabs', role: 'tablist' },

@@ -187,6 +187,23 @@ Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado 
 
 > O agente nunca mexe em arquivos de senha (.env etc.), na pasta .git, fora do projeto, e não roda comandos.
 
+## Passo 12 — Várias conversas ao mesmo tempo
+
+1. Mande uma pergunta normalmente.
+2. Clique no **`+`** no topo do chat: abre uma conversa nova. A anterior fica guardada e **continua respondendo**.
+3. O topo mostra **"1 rodando"** enquanto outra conversa trabalha em segundo plano.
+4. Clique no **nome da conversa** (topo do chat) para ver a lista: ● = respondendo. Clique para voltar a uma, ✏️ para renomear, 🗑️ para apagar (dois cliques).
+
+Cada conversa tem a sua memória dos agentes e o seu botão **Parar**.
+
+## Passo 13 — Usar no navegador (portal)
+
+1. Abra a configuração (engrenagem no chat) e clique em **Abrir no navegador**.
+2. No topo da página, use o seletor **Chat | Configuração** para alternar.
+3. O **Chat** do navegador é o mesmo do VS Code: mesmas conversas, agentes, fluxos e respostas, numa tela maior. O que você faz num aparece no outro.
+4. O VS Code precisa ficar aberto (é ele que conversa com os agentes). Funciona só no seu computador e as chaves nunca vão para o navegador.
+5. O tema (claro ou escuro) segue o do seu sistema.
+
 ## Coisas úteis no dia a dia
 
 | Quero… | Como |
