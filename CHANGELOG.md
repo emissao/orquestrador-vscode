@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.5.0 — 2026-12-06
+
+### Novidades
+- **Autocompletar com qualquer agente**, inclusive Copilot Studio quando escolhido de propósito (avisa que é lento; a instrução vai junto da mensagem). No modo automático continua usando o primeiro agente de API.
+- **Qualquer modelo só para o autocompletar** (`orquestrador.autocomplete.model`): na barra de status, depois do agente, aparece a lista de modelos/combos do provedor (ex.: OmniRoute) para escolher; em Preferências há o campo "Modelo (opcional)". Vazio = o modelo do agente.
+
+## 3.4.0 — 2026-12-06
+
+### Novidades
+- **Passos do agente ao vivo** (como o "pensando" do Copilot): cada resposta mostra o que está acontecendo — para qual provedor/modelo foi enviado, resultado da etapa anterior recebido, arquivos lidos, buscas, alterações aguardando sua aprovação, alternativa usada, digitando/escrevendo. Ao terminar, vira um resumo recolhido ("▸ 5 passos") que dá para abrir. Só eventos: nunca conteúdo de arquivos nem chaves.
+
+## 3.3.0 — 2026-12-06
+
+### Melhorias
+- **Seletor do chat em menu**: em vez de vários chips, um botão mostra o que está em uso (agente e modelo, N agentes ou o fluxo). O menu tem caixas de seleção para os agentes (com modelo e provedor), o modo "lado a lado / em sequência" e os fluxos, além do atalho "Gerenciar agentes e fluxos". Fecha com Esc ou clicando fora.
+
 ## 3.2.1 — 2026-12-06
 
 ### Novidades

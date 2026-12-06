@@ -34,7 +34,8 @@
         "serverStartTimeoutSeconds": { "type": "number", "minimum": 5 },
         "serverStatusBar": { "type": "boolean" },
         "autocomplete.enabled": { "type": "boolean" },
-        "autocomplete.agentId": { "type": "string" }
+        "autocomplete.agentId": { "type": "string" },
+        "autocomplete.model": { "type": "string" }
       }
     },
     "providers": {

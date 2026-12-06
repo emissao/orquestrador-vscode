@@ -192,47 +192,129 @@
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   // ------------------------------------------------------------------ seletor de agentes / fluxos
+  // Seletor compacto (estilo menu do Copilot): um botão com o que está em uso; o menu tem
+  // caixas de seleção para os agentes, opção única para os fluxos e o modo de resposta.
+  let pickerOpen = false;
   function renderAgentBar() {
     targetsEl.textContent = '';
     const flowActive = !!selection.flowId;
-    agents.forEach((a) => {
-      const on = !flowActive && selection.ids.includes(a.id);
-      const chip = h('button', `target${on ? ' on' : ''}${flowActive ? ' dim' : ''}${a.hasSecret ? '' : ' nokey'}`);
-      chip.type = 'button';
-      chip.setAttribute('aria-pressed', on ? 'true' : 'false');
-      chip.title = a.hasSecret ? `${a.name} — clique para ${on ? 'tirar' : 'incluir'}` : `${a.name} — falta o segredo/chave (abra Agentes)`;
-      chip.appendChild(avatar(a.name, a.color, 'xs'));
-      chip.appendChild(h('span', 'target-name', a.name));
-      if (on && selection.mode === 'chain' && selection.ids.length > 1) chip.appendChild(h('span', 'order', String(selection.ids.indexOf(a.id) + 1)));
-      if (!a.hasSecret) chip.insertAdjacentHTML('beforeend', ICON.warn);
-      chip.addEventListener('click', () => toggleAgent(a.id));
-      targetsEl.appendChild(chip);
-    });
-    if (flows.length) {
-      targetsEl.appendChild(h('span', 'sep'));
-      flows.forEach((f) => {
-        const on = selection.flowId === f.id;
-        const chip = withIcon('button', `target flow${on ? ' on' : ''}`, ICON.flow, f.name);
-        chip.type = 'button';
-        chip.title = on ? 'Fluxo em uso — clique para voltar aos agentes' : `Usar o fluxo "${f.name}" (${plural(f.stages.length, 'etapa', 'etapas')})`;
-        chip.addEventListener('click', () => select({ ...selection, flowId: on ? undefined : f.id }));
-        targetsEl.appendChild(chip);
-      });
-    }
-    const cfg = withIcon('button', 'target add', ICON.gear);
-    cfg.type = 'button';
-    cfg.title = 'Agentes e fluxos';
-    cfg.addEventListener('click', () => post({ type: 'openConfig', section: 'agents' }));
-    targetsEl.appendChild(cfg);
+    const chosen = selection.ids.map((id) => agents.find((a) => a.id === id)).filter(Boolean);
+    const flow = flowActive ? flows.find((f) => f.id === selection.flowId) : undefined;
 
-    modebarEl.hidden = flowActive || selection.ids.length < 2;
-    modebarEl.querySelectorAll('.seg-btn').forEach((b) => {
-      const on = b.dataset.mode === selection.mode;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    const trigger = h('button', 'picker-trigger');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'true');
+    trigger.setAttribute('aria-expanded', pickerOpen ? 'true' : 'false');
+    trigger.title = 'Escolher agentes, fluxo e modo de resposta';
+    if (flow) {
+      trigger.insertAdjacentHTML('beforeend', ICON.flow);
+      trigger.appendChild(h('span', 'target-name', flow.name));
+    } else {
+      const stack = h('span', 'avatar-stack');
+      chosen.slice(0, 3).forEach((a) => stack.appendChild(avatar(a.name, a.color, 'xs')));
+      trigger.appendChild(stack);
+      const label = chosen.length === 1 ? chosen[0].name : chosen.length ? `${chosen.length} agentes · ${selection.mode === 'chain' ? 'em sequência' : 'lado a lado'}` : 'Escolher agente';
+      trigger.appendChild(h('span', 'target-name', label));
+      if (chosen.length === 1 && chosen[0].effectiveModel) trigger.appendChild(h('span', 'picker-sub', chosen[0].effectiveModel));
+      if (chosen.some((a) => !a.hasSecret)) trigger.insertAdjacentHTML('beforeend', ICON.warn);
+    }
+    trigger.appendChild(h('span', 'caret', '▾'));
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pickerOpen = !pickerOpen;
+      renderAgentBar();
     });
+    targetsEl.appendChild(trigger);
+    if (pickerOpen) targetsEl.appendChild(renderPicker(flowActive));
+
+    modebarEl.hidden = true; // o modo agora fica dentro do menu
     renderPlan();
   }
+
+  function renderPicker(flowActive) {
+    const menu = h('div', 'picker');
+    menu.setAttribute('role', 'menu');
+    menu.addEventListener('click', (e) => e.stopPropagation());
+    const head = (t) => menu.appendChild(h('div', 'picker-head', t));
+
+    head('Agentes');
+    agents.forEach((a) => {
+      const on = !flowActive && selection.ids.includes(a.id);
+      const row = h('label', `picker-row${a.hasSecret ? '' : ' nokey'}`);
+      row.title = a.hasSecret ? a.name : `${a.name} — falta o segredo/chave (abra Agentes)`;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = on;
+      cb.addEventListener('change', () => toggleAgent(a.id));
+      row.appendChild(cb);
+      row.appendChild(avatar(a.name, a.color, 'xs'));
+      const txt = h('span', 'picker-text');
+      txt.appendChild(h('span', 'target-name', a.name));
+      const sub = [a.effectiveModel, a.providerName].filter(Boolean).join(' · ');
+      if (sub) txt.appendChild(h('span', 'picker-sub', sub));
+      row.appendChild(txt);
+      if (on && selection.mode === 'chain' && selection.ids.length > 1) row.appendChild(h('span', 'order', String(selection.ids.indexOf(a.id) + 1)));
+      if (!a.hasSecret) row.insertAdjacentHTML('beforeend', ICON.warn);
+      menu.appendChild(row);
+    });
+    if (!agents.length) menu.appendChild(h('div', 'picker-empty', 'Nenhum agente ainda.'));
+
+    if (!flowActive && selection.ids.length > 1) {
+      head('Como responder');
+      [['parallel', 'Lado a lado', 'Todos respondem a mesma pergunta'], ['chain', 'Em sequência', 'Cada um recebe a resposta do anterior']].forEach(([mode, label, hint]) => {
+        const row = h('label', 'picker-row');
+        const rb = document.createElement('input');
+        rb.type = 'radio';
+        rb.name = 'picker-mode';
+        rb.checked = selection.mode === mode;
+        rb.addEventListener('change', () => select({ ...selection, mode }));
+        row.appendChild(rb);
+        const txt = h('span', 'picker-text');
+        txt.appendChild(h('span', 'target-name', label));
+        txt.appendChild(h('span', 'picker-sub', hint));
+        row.appendChild(txt);
+        menu.appendChild(row);
+      });
+    }
+
+    if (flows.length) {
+      head('Fluxos');
+      flows.forEach((f) => {
+        const on = selection.flowId === f.id;
+        const row = h('label', 'picker-row flow');
+        const rb = document.createElement('input');
+        rb.type = 'checkbox';
+        rb.checked = on;
+        rb.addEventListener('change', () => select({ ...selection, flowId: on ? undefined : f.id }));
+        row.appendChild(rb);
+        row.insertAdjacentHTML('beforeend', ICON.flow);
+        const txt = h('span', 'picker-text');
+        txt.appendChild(h('span', 'target-name', f.name));
+        txt.appendChild(h('span', 'picker-sub', on ? 'em uso (desmarque para voltar aos agentes)' : plural(f.stages.length, 'etapa', 'etapas')));
+        row.appendChild(txt);
+        menu.appendChild(row);
+      });
+    }
+
+    const cfg = withIcon('button', 'picker-foot', ICON.gear, 'Gerenciar agentes e fluxos');
+    cfg.type = 'button';
+    cfg.addEventListener('click', () => ((pickerOpen = false), renderAgentBar(), post({ type: 'openConfig', section: 'agents' })));
+    menu.appendChild(cfg);
+    return menu;
+  }
+
+  document.addEventListener('click', () => {
+    if (pickerOpen) {
+      pickerOpen = false;
+      renderAgentBar();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pickerOpen) {
+      pickerOpen = false;
+      renderAgentBar();
+    }
+  });
 
   function renderPlan() {
     const names = selection.ids.map((id) => agents.find((a) => a.id === id)).filter(Boolean).map((a) => a.name);
@@ -262,6 +344,7 @@
     if (ids.includes(id)) {
       if (ids.length === 1) {
         toast('Deixe pelo menos um agente marcado.');
+        renderAgentBar();
         return;
       }
       ids = ids.filter((x) => x !== id);
@@ -286,7 +369,7 @@
     e.id = 'empty';
     e.innerHTML = `<div class="empty-icon">${ICON.logo}</div>
       <h3>Como posso ajudar?</h3>
-      <p>Escolha abaixo para quem perguntar. Com 2+ agentes, decida se respondem <b>lado a lado</b> ou <b>em sequência</b>.</p>
+      <p>No menu abaixo, marque para quem perguntar. Com 2+ agentes, escolha ali se respondem <b>lado a lado</b> ou <b>em sequência</b>.</p>
       <ul class="tips">
         <li><kbd>Enter</kbd> envia · <kbd>Shift</kbd>+<kbd>Enter</kbd> quebra linha · <kbd>↑</kbd> última pergunta</li>
         <li><kbd>Ctrl</kbd>+<kbd>V</kbd> cola print · arraste arquivos com <kbd>Shift</kbd></li>
@@ -451,12 +534,40 @@
     if (tab) tab.dataset.status = status;
   }
 
+  // Passos ao vivo (como o "pensando" do Copilot): mostra que o agente não travou.
+  function liveSteps(slot) {
+    let el = slot.querySelector('.steps.live');
+    if (!el) {
+      el = h('ul', 'steps live');
+      slot.querySelector('.slot-body').insertBefore(el, slot.querySelector('.slot-wait'));
+    }
+    return el;
+  }
+  function addStep(slot, text) {
+    const list = liveSteps(slot);
+    list.querySelectorAll('li.now').forEach((li) => li.classList.remove('now'));
+    const li = h('li', text.startsWith('✓') ? 'ok' : 'now', text.replace(/^✓\s*/, ''));
+    list.appendChild(li);
+    while (list.children.length > 8) list.firstChild.remove();
+    scrollBottom(false);
+  }
+  /** Depois de pronto: os passos viram um resumo recolhido ("▸ 5 passos"). */
+  function doneSteps(steps) {
+    const d = h('details', 'steps-done');
+    d.appendChild(h('summary', '', `${steps.length} ${steps.length === 1 ? 'passo' : 'passos'}`));
+    const ul = h('ul', 'steps');
+    steps.forEach((s) => ul.appendChild(h('li', s.startsWith('✓') ? 'ok' : '', s.replace(/^✓\s*/, ''))));
+    d.appendChild(ul);
+    return d;
+  }
+
   function fillSlot(slot, m) {
     const key = `${m.groupId}:${m.stage || 0}:${m.agentId}`;
     const body = slot.querySelector('.slot-body');
     if (m.role === 'bot') {
       slotData.set(key, { text: m.text, codeBlocks: m.codeBlocks || [] });
-      body.querySelectorAll('.md.partial').forEach((x) => x.remove());
+      body.querySelectorAll('.md.partial, .steps.live').forEach((x) => x.remove());
+      if ((m.steps || []).length) body.appendChild(doneSteps(m.steps));
       const md = h('div', 'md');
       md.innerHTML = m.html || ''; // gerado no host por markdown-it (html:false)
       body.appendChild(md);
@@ -1153,7 +1264,7 @@
         if (!slot) break;
         if (m.status === 'running') {
           // retry: limpa erro anterior
-          slot.querySelectorAll('.err-card').forEach((x) => x.remove());
+          slot.querySelectorAll('.err-card, .steps.live').forEach((x) => x.remove());
           updateSlotStatus(slot, 'running', m.start || Date.now());
         } else if (m.status === 'typing') {
           if (slot.dataset.status !== 'streaming') updateSlotStatus(slot, 'typing');
@@ -1164,6 +1275,11 @@
           if (label) label.textContent = `Consultando o projeto: ${m.detail || ''}`;
           slot.querySelectorAll('.md.partial').forEach((x) => x.remove());
         } else updateSlotStatus(slot, m.status);
+        break;
+      }
+      case 'step': {
+        const slot = findSlot(m.groupId, m.agentId, m.stage);
+        if (slot && slot.dataset.status !== 'done') addStep(slot, m.text);
         break;
       }
       case 'partial': {

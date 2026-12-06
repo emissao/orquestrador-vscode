@@ -103,7 +103,7 @@ A bolinha **● IA** na barra de baixo do VS Code mostra se o OmniRoute está no
 
 1. Aperte **`Ctrl+Alt+O`** (ou clique no ícone do Orquestrador).
 2. Escreva a pergunta na caixa de baixo e aperte **Enter**.
-3. Enquanto o agente pensa, aparece **"Pensando…"** com um relógio. Para desistir, clique em **Parar**.
+3. Enquanto o agente trabalha, aparecem os **passos** dele ao vivo ("Enviando para OmniRoute…", "Lendo src/app.ts", "Escrevendo a resposta…"), assim você sabe que não travou. Para desistir, clique em **Parar**. Depois de pronto, os passos ficam recolhidos em **▸ N passos**.
 4. A resposta chega com títulos, tabelas e código colorido. Em cima dela aparecem os **especialistas** que o Orquestrador consultou e o **tempo** que levou.
 5. Se o agente mandar **arquivos** (por exemplo `main.tf`, `README.md`), eles aparecem numa lista logo abaixo da resposta. Clique em **Abrir** para ver no editor, **Salvar** para gravar um, ou **Salvar todos** para escolher uma pasta e gravar todos de uma vez. Se já existir arquivo com o mesmo nome, a extensão pergunta antes de substituir.
 
@@ -111,14 +111,14 @@ A bolinha **● IA** na barra de baixo do VS Code mostra se o OmniRoute está no
 
 ## Passo 6 — Perguntar para mais de um agente
 
-Logo acima da caixa de texto ficam os **botões com os nomes dos agentes**. Clique para marcar ou desmarcar.
+Logo acima da caixa de texto há um botão com o agente em uso (ex.: **Dev · my-first combo ▾**). Clique nele: abre um menu com **caixinhas** para marcar os agentes, os **fluxos** e o atalho **Gerenciar agentes e fluxos**.
 
-Com **dois ou mais marcados**, aparece um botão para escolher **como** eles respondem:
+Com **dois ou mais marcados**, o menu mostra **como** eles respondem:
 
 | Opção | O que acontece | Bom para |
 |---|---|---|
 | **Lado a lado** | Todos recebem a mesma pergunta e as respostas aparecem uma ao lado da outra. | Comparar opiniões. |
-| **Em sequência** | O 1º responde; o 2º recebe essa resposta e revisa; e assim por diante. Os números nos botões mostram a ordem. | Pedir uma revisão automática. |
+| **Em sequência** | O 1º responde; o 2º recebe essa resposta e revisa; e assim por diante. Os números no menu mostram a ordem. | Pedir uma revisão automática. |
 
 > Muitos agentes lado a lado ficam apertados na barra lateral? No topo do painel do chat, clique no ícone de **seta saindo da caixa** (*Abrir chat em uma aba do editor*) para abri-lo numa aba grande.
 
@@ -168,10 +168,12 @@ Depois de cada resposta com código, a extensão também pergunta **"Quer que eu
 
 Igual ao Copilot: você digita e aparece uma sugestão **em cinza**. **Tab** aceita, **Esc** ignora.
 
-1. Tenha pelo menos um agente de **API** (OmniRoute, OpenAI, Anthropic, Ollama…). Prefira um modelo **rápido**.
-2. `Ctrl+,` (Configurações) → procure **orquestrador autocomplete** → marque **Enabled**.
-3. (Opcional) Em **Agent Id**, escolha o agente. Vazio = o primeiro agente de API.
+1. Tenha pelo menos um agente. O melhor é de **API** (OmniRoute, OpenAI, Anthropic, Ollama…) com um modelo **rápido**.
+2. Clique em **Autocompletar** na barra de baixo do VS Code.
+3. Escolha o agente. Se for de API, aparece a lista de **modelos/combos** do provedor: escolha um rápido (ou "Usar o do agente").
 4. Abra um arquivo `.ts` (ou qualquer outro), comece a digitar e espere meio segundo.
+
+> Também dá para usar um agente do **Copilot Studio**, mas cada sugestão demora alguns segundos. Para desligar, clique de novo em **Autocompletar** → **Desligar**.
 
 Desligado por padrão: sem ligar, nada muda e nenhuma chamada é feita. Baseado no [Continue](https://github.com/continuedev/continue) (Apache-2.0) — veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
 

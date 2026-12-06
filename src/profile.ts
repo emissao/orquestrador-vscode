@@ -32,6 +32,7 @@ export const SETTINGS_TYPES = {
   serverStatusBar: 'boolean',
   'autocomplete.enabled': 'boolean',
   'autocomplete.agentId': 'string',
+  'autocomplete.model': 'string',
 } as const;
 export type SettingKey = keyof typeof SETTINGS_TYPES;
 export const SETTINGS_KEYS = Object.keys(SETTINGS_TYPES) as SettingKey[];

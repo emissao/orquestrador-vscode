@@ -15,7 +15,7 @@ const path = require('node:path');
 const vscode = require('./fake-vscode.js');
 const dl = require('./mock-directline.js');
 const oa = require('./mock-openai.js');
-const { ChatViewProvider } = require('../out/chatViewProvider.js');
+const { ChatViewProvider, toolStepLabel } = require('../out/chatViewProvider.js');
 const { LEGACY_SECRET_KEY, secretKeyFor } = require('../out/agents.js');
 
 let dlServer;
@@ -930,4 +930,13 @@ test('Vibing: o botão só aparece quando a resposta tem arquivo para aplicar', 
   await idle(v);
   const b = bots(v).at(-1);
   assert.equal(b.applicable, undefined, 'resposta sem caminho de arquivo: sem botão');
+});
+
+test('rótulo dos passos: mostra caminho/termo, nunca conteúdo', () => {
+  assert.equal(toolStepLabel('read_file', '{"path":"src/a.ts"}'), 'Lendo src/a.ts');
+  assert.match(toolStepLabel('search_text', '{"query":"storageAccount"}'), /Buscando "storageAccount"/);
+  const w = toolStepLabel('write_to_file', JSON.stringify({ path: 'x.ts', content: 'SEGREDO-123' }));
+  assert.match(w, /x\.ts.*aprovação/);
+  assert.doesNotMatch(w, /SEGREDO/);
+  assert.equal(toolStepLabel('read_file', 'não é json'), 'Lendo arquivo');
 });

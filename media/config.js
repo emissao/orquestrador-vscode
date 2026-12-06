@@ -1454,12 +1454,13 @@
   /** Servidor de IA (ex.: OmniRoute): comando + pasta, e o botão que roda no terminal do VS Code. */
   /** Autocompletar: liga/desliga e escolhe o agente pelo nome. */
   function renderAutocompleteBox(s, dirty) {
-    const apiAgents = state.agents.filter((a) => a.providerKind && a.providerKind !== 'directline');
+    const apiAgents = state.agents.filter((a) => a.providerKind);
+    const chosen = apiAgents.find((a) => a.id === s['autocomplete.agentId']);
     const sel = h(
       'select',
       { onchange: (e) => ((s['autocomplete.agentId'] = e.target.value), dirty()) },
       h('option', { value: '' }, 'Automático (primeiro agente de API)'),
-      ...apiAgents.map((a) => h('option', { value: a.id, selected: s['autocomplete.agentId'] === a.id }, `${a.name} — ${a.effectiveModel || a.providerName}`)),
+      ...apiAgents.map((a) => h('option', { value: a.id, selected: s['autocomplete.agentId'] === a.id }, a.providerKind === 'directline' ? `${a.name} — Copilot Studio (lento)` : `${a.name} — ${a.effectiveModel || a.providerName}`)),
     );
     return h(
       'div',
@@ -1467,7 +1468,16 @@
       h('h2', { class: 'group-title first' }, 'Autocompletar'),
       h('p', { class: 'muted small' }, 'Sugestão em cinza enquanto você digita; Tab aceita, Esc ignora. Prefira um modelo rápido. Baseado no Continue (Apache-2.0).'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s['autocomplete.enabled'], onchange: (e) => ((s['autocomplete.enabled'] = e.target.checked), dirty()) }), 'Ligar o autocompletar'),
-      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Agente'), sel, apiAgents.length ? null : h('span', { class: 'hint' }, 'Crie um agente de API (OmniRoute, OpenAI, Anthropic, Ollama) para usar o autocompletar.')),
+      h('label', { class: 'field' }, h('span', { class: 'label' }, 'Agente'), sel, apiAgents.length ? null : h('span', { class: 'hint' }, 'Crie um agente (de preferência de API: OmniRoute, OpenAI, Anthropic, Ollama) para usar o autocompletar.')),
+      chosen && chosen.providerKind === 'directline'
+        ? h('p', { class: 'hint' }, 'Copilot Studio funciona, mas cada sugestão abre uma conversa no bot e pode levar vários segundos.')
+        : h(
+            'label',
+            { class: 'field' },
+            h('span', { class: 'label' }, 'Modelo (opcional)'),
+            h('input', { value: s['autocomplete.model'] || '', placeholder: chosen ? chosen.effectiveModel || 'o do agente' : 'o do agente', spellcheck: 'false', oninput: (e) => ((s['autocomplete.model'] = e.target.value.trim()), dirty()) }),
+            h('span', { class: 'hint' }, 'Qualquer modelo do provedor do agente, só para o autocompletar. Vazio = o do agente. Para escolher numa lista, clique no item "Autocompletar" da barra de baixo.'),
+          ),
     );
   }
 
