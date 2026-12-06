@@ -2,7 +2,7 @@
   "name": "orquestrador-copilot",
   "displayName": "Orquestrador",
   "description": "Chat com vários agentes (Copilot Studio via Direct Line e APIs compatíveis com OpenAI) na Activity Bar: lado a lado ou em sequência, com digitação assistida.",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "publisher": "emerson-ferreira",
   "license": "MIT",
   "repository": {
@@ -273,6 +273,11 @@
           "type": "string",
           "default": "",
           "description": "Id do agente usado no autocompletar (vazio = o primeiro agente de API). Prefira um modelo rápido."
+        },
+        "orquestrador.autocomplete.model": {
+          "type": "string",
+          "default": "",
+          "description": "Modelo só do autocompletar (qualquer um do provedor do agente). Vazio = o modelo do agente."
         },
         "orquestrador.autocomplete.debounceMs": {
           "type": "number",

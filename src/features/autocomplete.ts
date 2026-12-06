@@ -5,7 +5,8 @@
  * Baseado no autocomplete do Continue (https://github.com/continuedev/continue, Apache-2.0):
  * debounce e pós-processamento copiados em src/vendor/continue/; a montagem prefixo/sufixo,
  * cache e cancelamento seguem o completionProvider.ts deles, adaptados aos nossos provedores
- * (contrato AIProvider: OpenAI-compatible, Anthropic, Ollama). Copilot Studio não é usado aqui.
+ * (contrato AIProvider: OpenAI-compatible, Anthropic, Ollama). Copilot Studio só se escolhido de propósito
+ * (é lento: cada sugestão abre uma conversa no bot).
  */
 import * as vscode from 'vscode';
 import type { AgentConfig, AgentStore } from '../agents';
@@ -29,6 +30,8 @@ function cfg() {
   return {
     enabled: c.get<boolean>('enabled', false),
     agentId: c.get<string>('agentId', ''),
+    /** Modelo só do autocompletar (vazio = o do agente). */
+    model: (c.get<string>('model', '') || '').trim(),
     debounceMs: Math.max(100, c.get<number>('debounceMs', 400)),
     maxTokens: Math.max(16, c.get<number>('maxTokens', 128)),
   };
@@ -50,8 +53,9 @@ export class OrquestradorCompletionProvider implements vscode.InlineCompletionIt
   private agent(): AgentConfig | undefined {
     const { agentId } = cfg();
     const api = (a: AgentConfig) => this.deps.store.providerOf(a)?.kind !== 'directline';
+    // Escolhido de propósito vale qualquer agente (inclusive Copilot Studio); no automático, só APIs.
     const chosen = agentId ? this.deps.store.get(agentId) : undefined;
-    return chosen && api(chosen) ? chosen : this.deps.store.list().find(api);
+    return chosen ?? this.deps.store.list().find(api);
   }
 
   async provideInlineCompletionItems(
@@ -74,7 +78,7 @@ export class OrquestradorCompletionProvider implements vscode.InlineCompletionIt
     }
     const { prefix, suffix } = prefixSuffix(doc.getText(), doc.offsetAt(pos));
     if (!prefix.trim()) return undefined;
-    const key = `${a.id}|${prefix.slice(-400)}|${suffix.slice(0, 200)}`;
+    const key = `${a.id}|${c.model}|${prefix.slice(-400)}|${suffix.slice(0, 200)}`;
     let completion = this.cache.get(key);
 
     if (completion === undefined) {
@@ -82,19 +86,21 @@ export class OrquestradorCompletionProvider implements vscode.InlineCompletionIt
       if (!provider) return undefined;
       const ac = new AbortController();
       const sub = token.onCancellationRequested(() => ac.abort());
+      const bot = provider.kind === 'directline';
+      const limit = setTimeout(() => ac.abort(), (bot ? 30 : 15) * 1000);
+      const user = `Linguagem: ${doc.languageId}\nArquivo: ${vscode.workspace.asRelativePath(doc.uri)}\n\n${prefix}<CURSOR>${suffix}`;
       try {
         const r = await provider.chat(
-          [
-            { role: 'system', content: SYSTEM },
-            { role: 'user', content: `Linguagem: ${doc.languageId}\nArquivo: ${vscode.workspace.asRelativePath(doc.uri)}\n\n${prefix}<CURSOR>${suffix}` },
-          ],
-          { model: a.model, temperature: 0, maxTokens: c.maxTokens, stream: false, timeoutSeconds: 15, signal: ac.signal },
+          // Copilot Studio não tem prompt de sistema: a instrução vai junto da mensagem.
+          bot ? [{ role: 'user', content: `${SYSTEM}\n\n${user}` }] : [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }],
+          { model: c.model || a.model, temperature: 0, maxTokens: c.maxTokens, stream: false, timeoutSeconds: bot ? 30 : 15, signal: ac.signal },
         );
         completion = postprocessCompletion({ completion: r.text, llm: { model: a.model ?? '' }, prefix, suffix }) ?? '';
       } catch {
         // Falha no autocomplete nunca atrapalha a digitação: só não sugere.
         return undefined;
       } finally {
+        clearTimeout(limit);
         sub.dispose();
         provider.dispose();
       }
@@ -125,25 +131,59 @@ export function registerAutocomplete(deps: AutocompleteDeps): vscode.Disposable 
   item.command = 'orquestrador.autocompletePick';
   const refresh = () => {
     const c = cfg();
-    const a = c.agentId ? deps.store.get(c.agentId) : deps.store.list().find((x) => deps.store.providerOf(x)?.kind !== 'directline');
-    item.text = c.enabled ? `$(sparkle) ${a?.name ?? 'sem agente'}` : '$(circle-slash) Autocompletar';
-    item.tooltip = c.enabled ? `Autocompletar com ${a?.name ?? '— (crie um agente de API)'}. Clique para trocar ou desligar.` : 'Autocompletar desligado. Clique para ligar.';
+    const a = (c.agentId ? deps.store.get(c.agentId) : undefined) ?? deps.store.list().find((x) => deps.store.providerOf(x)?.kind !== 'directline');
+    const who = a ? `${a.name}${c.model ? ` · ${c.model}` : ''}` : undefined;
+    item.text = c.enabled ? `$(sparkle) ${who ?? 'sem agente'}` : '$(circle-slash) Autocompletar';
+    item.tooltip = c.enabled ? `Autocompletar com ${who ?? '— (crie um agente)'}. Clique para trocar o agente/modelo ou desligar.` : 'Autocompletar desligado. Clique para ligar.';
     item.show();
   };
   const pick = vscode.commands.registerCommand('orquestrador.autocompletePick', async () => {
     const c = cfg();
-    const agents = deps.store.list().filter((x) => deps.store.providerOf(x)?.kind !== 'directline');
+    const agents = deps.store.list();
     const items: Array<vscode.QuickPickItem & { id?: string; off?: boolean }> = [
-      ...agents.map((a) => ({ label: `${c.enabled && c.agentId === a.id ? '$(check) ' : ''}${a.name}`, description: a.model || deps.store.providerOf(a)?.name, id: a.id })),
+      ...agents.map((a) => {
+        const p = deps.store.providerOf(a);
+        const bot = p?.kind === 'directline';
+        return {
+          label: `${c.enabled && c.agentId === a.id ? '$(check) ' : ''}${a.name}`,
+          description: bot ? 'Copilot Studio · lento para autocompletar' : [a.model || p?.defaultModel, p?.name].filter(Boolean).join(' · '),
+          id: a.id,
+        };
+      }),
       { label: '$(circle-slash) Desligar o autocompletar', off: true },
     ];
-    const r = await vscode.window.showQuickPick(items, { title: 'Autocompletar: qual agente sugere o código?', placeHolder: agents.length ? 'Prefira um modelo rápido' : 'Nenhum agente de API: crie um em Agentes' });
+    const r = await vscode.window.showQuickPick(items, { title: 'Autocompletar: qual agente sugere o código?', placeHolder: agents.length ? 'Prefira um modelo rápido' : 'Nenhum agente: crie um em Agentes' });
     if (!r) return;
     const conf = vscode.workspace.getConfiguration('orquestrador');
-    if (r.off) await conf.update('autocomplete.enabled', false, vscode.ConfigurationTarget.Global);
-    else {
-      await conf.update('autocomplete.agentId', r.id, vscode.ConfigurationTarget.Global);
-      await conf.update('autocomplete.enabled', true, vscode.ConfigurationTarget.Global);
+    if (r.off) return void (await conf.update('autocomplete.enabled', false, vscode.ConfigurationTarget.Global));
+    const a = deps.store.get(r.id!);
+    let model = '';
+    // Agente de API: pode escolher qualquer modelo do provedor só para o autocompletar.
+    if (a && deps.store.providerOf(a)?.kind !== 'directline') {
+      const prov = deps.makeProvider(a);
+      let models: string[] = [];
+      try {
+        models = (await prov?.listModels(AbortSignal.timeout(8000)))?.map((m) => m.id) ?? [];
+      } catch {
+        /* sem lista: fica com o modelo do agente */
+      } finally {
+        prov?.dispose();
+      }
+      if (models.length) {
+        const own = a.model || deps.store.providerOf(a)?.defaultModel || '';
+        const mp = await vscode.window.showQuickPick(
+          [{ label: `$(account) Usar o do agente${own ? ` (${own})` : ''}`, id: '' }, ...models.map((m) => ({ label: `${c.model === m ? '$(check) ' : ''}${m}`, id: m }))],
+          { title: `Autocompletar com ${a.name}: qual modelo?`, placeHolder: 'Prefira um modelo rápido (mini, flash, haiku, small…)', matchOnDescription: true },
+        );
+        if (!mp) return;
+        model = mp.id;
+      }
+    }
+    await conf.update('autocomplete.agentId', r.id, vscode.ConfigurationTarget.Global);
+    await conf.update('autocomplete.model', model, vscode.ConfigurationTarget.Global);
+    await conf.update('autocomplete.enabled', true, vscode.ConfigurationTarget.Global);
+    if (a && deps.store.providerOf(a)?.kind === 'directline') {
+      void vscode.window.showWarningMessage('Autocompletar com Copilot Studio: cada sugestão abre uma conversa no bot e pode levar vários segundos.');
     }
   });
   sync();
