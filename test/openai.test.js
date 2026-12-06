@@ -2,7 +2,23 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const mock = require('./mock-openai.js');
-const { OpenAIClient } = require('../out/openaiClient.js');
+const { OpenAICompatibleProvider } = require('../out/providers/openaiCompatible.js');
+const { ChatSession } = require('../out/providers/session.js');
+
+/** Sessão de chat sobre o provedor OpenAI-compatible (o que a extensão usa). */
+class OpenAIClient extends ChatSession {
+  constructor(o) {
+    const api = new OpenAICompatibleProvider({ url: o.url, auth: o.auth, getSecret: o.getSecret, logger: o.logger, fetchImpl: o.fetchImpl });
+    super(api, { model: o.model, systemPrompt: o.systemPrompt, stream: o.stream, timeoutSeconds: o.timeoutSeconds, maxHistory: o.maxHistory, logger: o.logger });
+    this.api = api;
+  }
+  get chatUrl() {
+    return this.api.chatUrl;
+  }
+  get modelsUrl() {
+    return this.api.modelsUrl;
+  }
+}
 
 let server;
 before(async () => {

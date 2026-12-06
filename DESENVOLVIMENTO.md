@@ -53,7 +53,6 @@ src/
     directlineProvider.ts  Copilot Studio (reaproveita directline.ts)
     session.ts           ChatSession: histórico, prompt de sistema e modelo do agente
     config.ts            ProviderConfig, validação e fábrica dos adapters
-  openaiClient.ts      fachada antiga (ChatSession + OpenAI-compatible), mantida para compatibilidade
   configServer.ts      servidor local do app de configuração (127.0.0.1 + token)
   projectContext.ts    retrato do workspace (git ls-files, filtros de segredo/binário, mascaramento)
   markdown.ts          markdown-it (html:false) + highlight.js + extração de especialistas
